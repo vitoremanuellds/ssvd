@@ -76,7 +76,7 @@ One JSON file per program: `$SSVD_HOME/configs/<program>.json`.
   "versions": {
     "use": "bash",
     "before": ["export REPO=ggml-org/llama.cpp"],
-    "url": "https://api.github.com/repos/{REPO}/releases",
+    "url": ["https://api.github.com/repos/{REPO}/releases"],
     "after": ["<transform RESULT into version pairs on stdout>"]
   },
   "dest": "~/dl/llama.cpp",
@@ -105,22 +105,34 @@ One JSON file per program: `$SSVD_HOME/configs/<program>.json`.
 "versions": {
   "use": "bash",          // bash (default) | python | js
   "before": [ ... ],      // optional: set variables/strings for url templating
-  "url": "...",           // optional if after present
+  "url": ["..."],         // list of source urls; optional if after present
   "after": [ ... ]        // optional if url present
 }
 ```
 
-Flow:
+Flow — **one process per versions step**. The CLI assembles a single script in
+the `use` interpreter — the `before` commands, a fetch glue snippet, and the
+`after` commands — and runs it once; the script's stdout is the result.
 
-1. `before` commands run first (interpreter per `use`); their exported
-   variables become available for `url` templating.
-2. `url` is templated with `{VAR}` placeholders resolved from `variables`,
-   `before`-produced variables, and built-ins (`{program}`, `{dest}`). The CLI
-   fetches it (GET, follow redirects, `GITHUB_TOKEN` bearer if set).
-3. The response is handed to `after` (interpreter per `use`):
-   - body on **stdin**,
-   - also as env `RESULT` (body; may be truncated for very large responses —
-     prefer `RESULT_FILE`), and `RESULT_FILE` (path to the full body).
+1. `before` commands run first inside the script; their variables are
+   available for `url` templating (bash: exported shell vars).
+2. The glue resolves each `url` at runtime with `{VAR}` placeholders from
+   `variables`, before-produced variables, and built-ins (`{program}`,
+   `{dest}`), and fetches them in order (GET, follow redirects). `url` is a
+   **list of source urls** (several sources for the same program); a bare
+   string is invalid. Fetch tooling per interpreter: bash → `curl`, else
+   `wget`, else python3 urllib; python → urllib; js → built-in `fetch`
+   (node). Authenticated sources (e.g. GitHub API rate limits) are the
+   script's job: the script inherits the CLI environment as-is (including
+   `GITHUB_TOKEN`) and reads it itself (python `os.environ`, node
+   `process.env`).
+3. The glue writes each full body to a file in the step's work dir and exposes
+   it to the rest of the script:
+   - env `RESULT_FILE_1` .. `RESULT_FILE_N` (full body of each source, in url
+     order) and `RESULT_COUNT` (`N`),
+   - env `RESULT` and `RESULT_FILE` = the first body, set only when it is
+     ≤ 100 KiB (above that, unset, with a warning on stderr).
+   stdin is not used for bodies.
 4. `after` must print **normalized pairs** to stdout, one JSON object per line:
 
 ```json
@@ -130,24 +142,31 @@ Flow:
 `version` and `url` required; `tags`, `sha256` (bare hex, no `sha256:`
 prefix), `date` optional. Extra fields are ignored.
 
+The pair streams of all sources form one stream: if the same `version`
+appears more than once, the **first occurrence (url order) wins** and later
+duplicates are dropped with a warning; differing fields on a dropped
+duplicate are ignored. The rule applies uniformly in every mode.
+
 Modes:
 
 | url | after | Meaning |
 |---|---|---|
-| set | absent | URL already returns normalized pairs; CLI parses directly. |
-| set | present | Fetch, then transform (`RESULT`/stdin → pairs). |
-| absent | present | Transform-only: commands produce pairs (offline/scripted source). |
+| set | absent | Sources already return normalized pairs; the glue prints the fetched bodies to stdout; CLI parses. |
+| set | present | Fetch, then transform (`RESULT_FILE_1..N` → pairs on stdout). |
+| absent | present | Transform-only: commands produce pairs (offline/scripted source); `RESULT_COUNT=0`. |
 | absent | absent | Invalid; `register` must reject. |
 
 Interpreter contract (identical for all three — the CLI never parses user
 code):
 
-- **bash**: no return statement needed; stdout *is* the result.
-- **python / js**: read stdin (or `RESULT_FILE`), print pairs to stdout.
-- Exit 0 = success; non-zero aborts with the stage's stderr shown.
+- The whole step is one script in the `use` interpreter; stdout *is* the result.
+- Bodies arrive via `RESULT_FILE_1..N` (and `RESULT`/`RESULT_FILE` for the
+  first when small); stdin is not used for bodies.
+- Exit 0 = success; non-zero aborts with the script's stderr shown.
 
-`RESULT` size guard: if the body exceeds 100 KiB, warn and rely on
-`RESULT_FILE` (env vars are bounded ~128 KiB on Linux).
+`RESULT` size guard: `RESULT` (inline first body) is set only when ≤ 100 KiB;
+above that it is unset and a warning goes to stderr — scripts should rely on
+`RESULT_FILE*` (env vars are bounded ~128 KiB on Linux).
 
 ---
 
@@ -242,7 +261,8 @@ default).
   repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"`).
 - Atomic writes everywhere: configs, cache, init artifacts — temp file +
   `os.replace` (pattern already proven in ssvs).
-- `GITHUB_TOKEN` env var honored on api.github.com requests (rate limits).
+- `GITHUB_TOKEN` is passed through to the versions-step script as-is;
+  authenticated sources (e.g. GitHub API) are handled inside the user's script.
 - Tests mirror ssvs: `SSVD_HOME` redirect keeps them out of the real home;
   a local `http.server` fixture stands in for remote sources; transforms are
   exercised with real bash/python subprocesses.
