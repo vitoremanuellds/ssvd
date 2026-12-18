@@ -1,8 +1,8 @@
 """Command handlers — one small function per CLI command.
 
-``register`` and ``list`` are implemented; the remaining handlers are v1
-skeleton stubs that raise :class:`~ssvd.errors.SsvdError` (exit 1) until
-their feature tasks land.
+``register``, ``list``, and ``fetch`` are implemented; the remaining handlers
+are v1 skeleton stubs that raise :class:`~ssvd.errors.SsvdError` (exit 1)
+until their feature tasks land.
 """
 
 import json
@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .console import Console
 from .errors import SsvdError
+from .fetch import fetch_program
 from .pager import paginate, resolve_page_size
 from .pairs import Pair, natural_key, sort_versions
 from .paths import expand, program_dest
@@ -105,9 +106,14 @@ def _dest_for(config: dict, program: str) -> Path:
 
 
 def _version_dirs(dest: Path) -> list[str]:
+    """Version dir names in dest; dot-prefixed entries (like ``.parts``) skipped."""
     if not dest.is_dir():
         return []
-    return [entry.name for entry in dest.iterdir() if entry.is_dir()]
+    return [
+        entry.name
+        for entry in dest.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".")
+    ]
 
 
 def _render_pair(dest: Path):
@@ -126,6 +132,21 @@ def _render_pair(dest: Path):
     return render
 
 
+def fetch(console: Console, args: Namespace) -> int:
+    """Download and finalize a version (spec §4); selection lives in :mod:`ssvd.fetch`."""
+    config = load_config(args.program)
+    dest = _dest_for(config, args.program)
+    return fetch_program(
+        console,
+        config,
+        args.program,
+        dest,
+        version=args.version,
+        fetch_all=args.all,
+        force=args.force,
+    )
+
+
 def _stub(name: str):
     def handler(console: Console, args: Namespace) -> int:
         raise SsvdError(f"{name} not implemented")
@@ -134,6 +155,5 @@ def _stub(name: str):
 
 
 unregister = _stub("unregister")
-fetch = _stub("fetch")
 current = _stub("current")
 check = _stub("check")

@@ -396,5 +396,100 @@ class ListTests(unittest.TestCase):
         self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
 
 
+class FetchCommandTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        ROUTES.clear()
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        cls.blob = b"fetch-payload" * 32
+        ROUTES["/f/b1"] = cls.blob
+        ROUTES["/f/b2"] = cls.blob
+        ROUTES["/f/a"] = _jsonl(
+            [
+                {"version": "b1", "url": f"{cls.base}/f/b1"},
+                {"version": "b2", "url": f"{cls.base}/f/b2"},
+            ]
+        )
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self._prev = os.environ.get("SSVD_HOME")
+        self.tmp = tempfile.mkdtemp(prefix="ssvd-fetchcmd-")
+        os.environ["SSVD_HOME"] = self.tmp
+        self.console = Console(
+            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
+        )
+
+    def tearDown(self):
+        if self._prev is None:
+            os.environ.pop("SSVD_HOME", None)
+        else:
+            os.environ["SSVD_HOME"] = self._prev
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _register(self, program: str = "testprog") -> None:
+        registry.save_config(
+            {"program": program, "versions": {"url": [f"{self.base}/f/a"]}}
+        )
+
+    # --- cli integration ------------------------------------------------------
+
+    def test_given_fetch_argv_when_run_through_cli_then_exit_0_and_line_printed(self):
+        # arrange
+        self._register()
+        from ssvd import cli
+        # act
+        code = cli.main(["fetch", "testprog", "b1"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
+        dest = Path(self.tmp) / "programs" / "testprog"
+        self.assertEqual((dest / "b1" / "b1.part").read_bytes(), self.blob)
+
+    def test_given_unregistered_program_when_fetched_through_cli_then_exit_1(self):
+        # arrange
+        from ssvd import cli
+        # act
+        code = cli.main(["fetch", "ghost"], console=self.console)
+        # assert
+        self.assertEqual(code, 1)
+        self.assertIn("not registered", self.console.stderr.getvalue())
+
+    # --- listing never shows .parts -------------------------------------------
+
+    def test_given_fetched_version_when_listed_then_parts_not_shown(self):
+        # arrange
+        self._register()
+        from ssvd import cli
+        cli.main(["fetch", "testprog", "b1"], console=self.console)
+        # act: a fresh console so the fetch line does not accumulate
+        self.console = Console(
+            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
+        )
+        code = cli.main(["list", "testprog", "--page-size", "0"], console=self.console)
+        # assert: .parts exists in dest but is not a version
+        self.assertEqual(code, 0)
+        self.assertTrue((Path(self.tmp) / "programs" / "testprog" / ".parts").is_dir())
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1  ✓\n")
+
+    def test_given_fetched_version_when_listed_without_program_then_count_excludes_parts(self):
+        # arrange
+        self._register()
+        from ssvd import cli
+        cli.main(["fetch", "testprog", "b1"], console=self.console)
+        # act
+        code = cli.main(["list"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("testprog  1  b1", self.console.stdout.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

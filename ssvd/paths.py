@@ -22,6 +22,16 @@ def program_dest(program: str) -> Path:
     return home() / "programs" / program
 
 
+def parts_dir(dest: Path) -> Path:
+    """In-flight download dir for a dest: <dest>/.parts (hidden from listings)."""
+    return dest / ".parts"
+
+
+def tmp_root() -> Path:
+    """Root for fetch temp workspaces: <home>/tmp (same filesystem as .parts)."""
+    return home() / "tmp"
+
+
 def expand(path: str) -> Path:
     """Expand ``~`` in a config-supplied path."""
     return Path(path).expanduser()

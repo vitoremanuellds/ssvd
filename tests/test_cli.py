@@ -55,9 +55,11 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(args.command, name)
 
     def test_given_stub_command_when_run_then_exit_1_with_not_implemented(self):
-        # arrange: register and list have real handlers; the rest are stubs
+        # arrange: register, list, and fetch have real handlers; the rest are stubs
         stub_commands = {
-            n: a for n, a in COMMANDS.items() if n not in ("register", "list")
+            n: a
+            for n, a in COMMANDS.items()
+            if n not in ("register", "list", "fetch")
         }
         # act / assert
         for name, argv in stub_commands.items():
@@ -123,7 +125,7 @@ class CliTests(unittest.TestCase):
 
     def test_given_stub_run_when_home_redirected_then_nothing_created(self):
         # arrange / act
-        self._run(["fetch", "llama.cpp"])
+        self._run(["current", "llama.cpp"])
         # assert
         self.assertEqual(list(Path(self.tmp).iterdir()), [])
 
@@ -138,9 +140,9 @@ class CliTests(unittest.TestCase):
             cwd=self.tmp,
             env=env,
         )
-        # assert
+        # assert: fetch is wired — an unregistered program fails loudly, exit 1
         self.assertEqual(proc.returncode, 1)
-        self.assertEqual(proc.stderr, "ssvd: fetch not implemented\n")
+        self.assertEqual(proc.stderr, "ssvd: program 'llama.cpp' is not registered\n")
 
 
 if __name__ == "__main__":

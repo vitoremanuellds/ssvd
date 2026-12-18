@@ -1,0 +1,445 @@
+"""Tests for ssvd.fetch — selection, download, verify (step 1), hooks, finalize."""
+
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+from io import StringIO
+from pathlib import Path
+
+from ssvd import fetch
+from ssvd.console import Console
+from ssvd.errors import SsvdError
+from ssvd.paths import program_dest, tmp_root
+
+ROUTES: dict[str, bytes] = {}
+HITS: dict[str, int] = {}
+
+B1 = b"payload-b1" * 64
+B2 = b"payload-b2" * 64
+SHA_B1 = hashlib.sha256(B1).hexdigest()
+SHA_B2 = hashlib.sha256(B2).hexdigest()
+
+
+def _jsonl(pairs: list[dict]) -> bytes:
+    return ("\n".join(json.dumps(p) for p in pairs) + "\n").encode()
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        HITS[self.path] = HITS.get(self.path, 0) + 1
+        body = ROUTES.get(self.path)
+        if body is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class _TTYConsole(Console):
+    """Console whose streams are fakes but which reports itself a TTY."""
+
+    def is_tty(self) -> bool:
+        return True
+
+
+class FetchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        ROUTES.clear()
+        HITS.clear()
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        ROUTES["/b1"] = B1
+        ROUTES["/b2"] = B2
+        ROUTES["/pairs"] = _jsonl(
+            [
+                {"version": "b1", "url": f"{cls.base}/b1", "sha256": SHA_B1},
+                {"version": "b2", "url": f"{cls.base}/b2", "sha256": SHA_B2},
+            ]
+        )
+        ROUTES["/pairs-empty"] = b""
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self._prev = os.environ.get("SSVD_HOME")
+        self.tmp = tempfile.mkdtemp(prefix="ssvd-fetch-")
+        os.environ["SSVD_HOME"] = self.tmp
+        self.console = Console(
+            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
+        )
+        self.dest = program_dest("prog")
+
+    def tearDown(self):
+        if self._prev is None:
+            os.environ.pop("SSVD_HOME", None)
+        else:
+            os.environ["SSVD_HOME"] = self._prev
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _config(self, stream: str = "/pairs") -> dict:
+        return {"program": "prog", "versions": {"url": [f"{self.base}{stream}"]}}
+
+    def _fetch(self, version=None, **kwargs) -> int:
+        return fetch.fetch_program(
+            self.console,
+            self._config(kwargs.pop("stream", "/pairs")),
+            "prog",
+            self.dest,
+            version=version,
+            **kwargs,
+        )
+
+    def _set_route(self, path: str, body: bytes):
+        ROUTES[path] = body
+
+    # --- selection ----------------------------------------------------------
+
+    def test_given_name_when_fetched_then_version_finalized_and_line_printed(self):
+        # arrange
+        # act
+        code = self._fetch("b1")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
+        self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
+
+    def test_given_index_when_fetched_then_newest_first_index_resolves(self):
+        # arrange: newest-first is b2=1, b1=2
+        # act
+        self._fetch("1")
+        self._fetch("2")
+        # assert
+        self.assertTrue((self.dest / "b2").is_dir())
+        self.assertTrue((self.dest / "b1").is_dir())
+        self.assertEqual(
+            self.console.stdout.getvalue(), "fetched b2\nfetched b1\n"
+        )
+
+    def test_given_index_out_of_range_when_fetched_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("3")
+        self.assertIn("out of range (1-2)", str(ctx.exception))
+        self.assertFalse(self.dest.exists())
+
+    def test_given_unknown_name_when_fetched_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("b9")
+        self.assertIn("unknown version 'b9'", str(ctx.exception))
+        self.assertFalse(self.dest.exists())
+
+    def test_given_no_version_non_tty_when_fetched_then_list_printed_and_error(self):
+        # arrange
+        # act
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch()
+        # assert
+        self.assertIn("pass version for 'prog'", str(ctx.exception))
+        self.assertIn("interactive picker needs a terminal", str(ctx.exception))
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
+        self.assertFalse(self.dest.exists())
+
+    def test_given_picker_when_number_chosen_then_that_version_fetched(self):
+        # arrange
+        console = _TTYConsole(stdin=StringIO("1\n"), stdout=StringIO(), stderr=StringIO())
+        # act
+        fetch.fetch_program(
+            console, self._config(), "prog", self.dest, version=None
+        )
+        # assert: index 1 = newest = b2
+        self.assertTrue((self.dest / "b2").is_dir())
+        self.assertEqual(console.stdout.getvalue().count("fetched b2"), 1)
+
+    def test_given_picker_when_cancelled_then_error_and_nothing_changed(self):
+        # arrange
+        console = _TTYConsole(stdin=StringIO("q\n"), stdout=StringIO(), stderr=StringIO())
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            fetch.fetch_program(console, self._config(), "prog", self.dest)
+        self.assertIn("cancelled", str(ctx.exception))
+        self.assertFalse(self.dest.exists())
+
+    def test_given_all_when_fetched_then_every_missing_version_finalized(self):
+        # act
+        code = self._fetch(fetch_all=True)
+        # assert: newest-first
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "fetched b2\nfetched b1\n")
+        self.assertTrue((self.dest / "b1").is_dir())
+        self.assertTrue((self.dest / "b2").is_dir())
+
+    def test_given_all_twice_when_second_runs_then_nothing_fetched(self):
+        # arrange
+        self._fetch(fetch_all=True)
+        first_output = self.console.stdout.getvalue()
+        hits_after_first = dict(HITS)
+        # act
+        code = self._fetch(fetch_all=True)
+        # assert: no artifact re-downloaded, no new output
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), first_output)
+        for path in ("/b1", "/b2"):
+            self.assertEqual(HITS.get(path), hits_after_first.get(path))
+
+    def test_given_all_force_when_existing_then_every_version_refetched(self):
+        # arrange
+        self._fetch(fetch_all=True)
+        first_output = self.console.stdout.getvalue()
+        hits_after_first = dict(HITS)
+        # act
+        code = self._fetch(fetch_all=True, force=True)
+        # assert: every version re-downloaded despite being present
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(), first_output + "fetched b2\nfetched b1\n"
+        )
+        self.assertEqual(HITS["/b2"], hits_after_first["/b2"] + 1)
+        self.assertEqual(HITS["/b1"], hits_after_first["/b1"] + 1)
+
+    def test_given_all_with_version_when_fetched_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("b1", fetch_all=True)
+        self.assertIn("mutually exclusive", str(ctx.exception))
+        self.assertFalse(self.dest.exists())
+
+    def test_given_existing_dest_without_force_when_fetched_then_error_no_download(self):
+        # arrange
+        (self.dest / "b1").mkdir(parents=True)
+
+        def artifact_hits():
+            return {p: HITS.get(p, 0) for p in ("/b1", "/b2")}
+
+        hits_before = artifact_hits()
+        # act / assert: the versions step still runs live, but no artifact downloads
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("b1")
+        self.assertIn("already fetched; use --force", str(ctx.exception))
+        self.assertEqual(artifact_hits(), hits_before)
+
+    def test_given_unsafe_version_when_fetched_then_error_nothing_written(self):
+        # arrange
+        self._set_route(
+            "/pairs-unsafe",
+            _jsonl([{"version": "../evil", "url": f"{self.base}/b1"}]),
+        )
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("../evil", stream="/pairs-unsafe")
+        self.assertIn("unsafe version", str(ctx.exception))
+        self.assertFalse(self.dest.exists())
+
+    def test_given_empty_pair_stream_when_fetched_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch(stream="/pairs-empty")
+        self.assertIn("no versions", str(ctx.exception))
+        self.assertFalse(self.dest.exists())
+
+    # --- download and verify --------------------------------------------------
+
+    def test_given_sha256_mismatch_when_fetched_then_error_and_part_discarded(self):
+        # arrange: pair claims the wrong digest
+        self._set_route(
+            "/pairs-badsha",
+            _jsonl(
+                [
+                    {
+                        "version": "b1",
+                        "url": f"{self.base}/b1",
+                        "sha256": "0" * 64,
+                    }
+                ]
+            ),
+        )
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("b1", stream="/pairs-badsha")
+        self.assertIn("sha256 mismatch", str(ctx.exception))
+        self.assertFalse((self.dest / "b1").exists())
+        self.assertEqual(list((self.dest / ".parts").iterdir()), [])
+
+    def test_given_sha256_match_when_fetched_then_verified(self):
+        # arrange: /pairs already carries the correct digests
+        # act
+        code = self._fetch("b2")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual((self.dest / "b2" / "b2.part").read_bytes(), B2)
+
+    def test_given_dead_url_when_fetched_then_error_and_part_discarded(self):
+        # arrange
+        self._set_route(
+            "/pairs-dead",
+            _jsonl([{"version": "b1", "url": f"{self.base}/missing"}]),
+        )
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("b1", stream="/pairs-dead")
+        self.assertIn("download failed", str(ctx.exception))
+        self.assertFalse((self.dest / "b1").exists())
+        self.assertEqual(list((self.dest / ".parts").iterdir()), [])
+
+    def test_given_part_already_present_when_redownloaded_then_replaced(self):
+        # arrange: a stale .part from an earlier failed run
+        parts = self.dest / ".parts"
+        parts.mkdir(parents=True)
+        (parts / "b1.part").write_bytes(b"stale")
+        # act
+        code = self._fetch("b1")
+        # assert: replaced by the fresh download, finalized
+        self.assertEqual(code, 0)
+        self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
+        self.assertFalse((parts / "b1.part").exists())
+
+    def test_given_download_when_verified_then_tmp_cleaned_up(self):
+        # arrange / act
+        self._fetch("b1")
+        # assert: no temp workspaces left under $SSVD_HOME/tmp
+        root = tmp_root()
+        leftovers = list(root.iterdir()) if root.is_dir() else []
+        self.assertEqual(leftovers, [])
+
+    # --- hooks ----------------------------------------------------------------
+
+    def _fetch_with_hooks(self, version="b1", stream="/pairs", **hook_lists) -> int:
+        config = self._config(stream)
+        config.update(hook_lists)
+        return fetch.fetch_program(
+            self.console, config, "prog", self.dest, version=version
+        )
+
+    def test_given_root_hooks_when_fetched_then_env_and_placeholders_visible(self):
+        # arrange
+        before = [
+            "echo \"$PROGRAM\" > {tmp}/info.txt",
+            "echo \"$VERSION\" >> {tmp}/info.txt",
+            "echo \"$TAG\" >> {tmp}/info.txt",
+            "echo \"$SSVD_HOME\" >> {tmp}/info.txt",
+            "echo {program}-{version} >> {tmp}/info.txt",
+        ]
+        after = [
+            "cp {archive} {tmp}/copy",
+            "echo \"$DEST\" > {tmp}/dest.txt",
+            "echo \"$TMP\" >> {tmp}/dest.txt",
+        ]
+        # act
+        code = self._fetch_with_hooks(before=before, after=after)
+        # assert: placeholders substituted, env set, hook output finalized
+        self.assertEqual(code, 0)
+        final = self.dest / "b1"
+        self.assertEqual(
+            (final / "info.txt").read_text(), f"prog\nb1\n\n{self.tmp}\nprog-b1\n"
+        )
+        dest_lines = (final / "dest.txt").read_text().splitlines()
+        self.assertEqual(dest_lines[0], str(self.dest))
+        self.assertEqual(Path(dest_lines[1]).parent, tmp_root())
+        self.assertEqual((final / "copy").read_bytes(), B1)
+
+    def test_given_tagged_pair_when_fetched_then_tag_env_is_first_tag(self):
+        # arrange
+        self._set_route(
+            "/pairs-tags",
+            _jsonl([{"version": "b1", "url": f"{self.base}/b1", "tags": ["stable", "nightly"]}]),
+        )
+        # act
+        self._fetch_with_hooks(
+            stream="/pairs-tags", before=["echo \"$TAG\" > {tmp}/tag.txt"]
+        )
+        # assert
+        self.assertEqual((self.dest / "b1" / "tag.txt").read_text(), "stable\n")
+
+    def test_given_before_hook_fails_when_fetched_then_error_and_after_not_run(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch_with_hooks(
+                before=["exit 3"], after=["touch {tmp}/marker"]
+            )
+        self.assertIn("before hook failed", str(ctx.exception))
+        self.assertIn("exit code 3", str(ctx.exception))
+        self.assertFalse((self.dest / "b1").exists())
+
+    def test_given_after_hook_fails_when_fetched_then_error_and_dest_clean(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch_with_hooks(after=["exit 3"])
+        self.assertIn("after hook failed", str(ctx.exception))
+        self.assertFalse((self.dest / "b1").exists())
+        self.assertEqual(list((self.dest / ".parts").iterdir()), [])
+        self.assertEqual(list(tmp_root().iterdir()), [])
+
+    def test_given_all_fail_fast_when_second_fails_then_first_stays_finalized(self):
+        # arrange: b2 fine, b1 dead; newest-first fetches b2 before b1 fails
+        self._set_route(
+            "/pairs-failfast",
+            _jsonl(
+                [
+                    {"version": "b1", "url": f"{self.base}/missing"},
+                    {"version": "b2", "url": f"{self.base}/b2"},
+                ]
+            ),
+        )
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._fetch(fetch_all=True, stream="/pairs-failfast")
+        self.assertTrue((self.dest / "b2").is_dir())
+        self.assertFalse((self.dest / "b1").exists())
+        self.assertEqual(self.console.stdout.getvalue(), "fetched b2\n")
+
+    # --- finalize and --force --------------------------------------------------
+
+    def test_given_after_produced_dest_version_when_finalized_then_kept(self):
+        # arrange: the after hook builds dest/<version> itself
+        after = [
+            "mkdir -p {dest}/{version}",
+            "echo built > {dest}/{version}/built",
+        ]
+        # act
+        code = self._fetch_with_hooks(after=after)
+        # assert: the produced dir is kept; the TMP artifact never lands there
+        self.assertEqual(code, 0)
+        self.assertEqual((self.dest / "b1" / "built").read_text(), "built\n")
+        self.assertFalse((self.dest / "b1" / "b1.part").exists())
+        self.assertEqual(list(tmp_root().iterdir()), [])
+
+    def test_given_force_over_existing_when_fetched_then_old_dir_replaced(self):
+        # arrange
+        (self.dest / "b1").mkdir(parents=True)
+        (self.dest / "b1" / "sentinel.txt").write_text("old")
+        # act
+        code = self._fetch("b1", force=True)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertFalse((self.dest / "b1" / "sentinel.txt").exists())
+        self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
+
+    def test_given_force_over_existing_when_hook_fails_then_old_untouched(self):
+        # arrange
+        (self.dest / "b1").mkdir(parents=True)
+        (self.dest / "b1" / "sentinel.txt").write_text("old")
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._fetch_with_hooks(after=["exit 3"])
+        self.assertEqual((self.dest / "b1" / "sentinel.txt").read_text(), "old")
+        self.assertEqual([p.name for p in self.dest.iterdir()], ["b1"])
+
+
+if __name__ == "__main__":
+    unittest.main()
