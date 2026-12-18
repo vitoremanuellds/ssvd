@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.2; skeleton (CLI surface, paths, IO seam, exit codes) and versions pipeline (pairs/glue/scripts/versions) implemented; command logic pending
+- State: design settled in spec v1.2; skeleton, versions pipeline, and registry (validation/storage + `register` command) implemented; other command logic pending
 
 ## Modules
 
@@ -10,7 +10,7 @@
 | `bin/ssvd` | bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"` |
 | `ssvd/__main__.py` | `python -m ssvd` entry, delegates to `cli.main` |
 | `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
-| `ssvd/commands.py` | one small handler per command (stubs until their feature tasks) |
+| `ssvd/commands.py` | one small handler per command (`register` implemented; `unregister`/`list`/`fetch`/`current`/`check` stubs) |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
@@ -18,6 +18,7 @@
 | `ssvd/glue.py` | assembles before + fetch glue + after into one script per interpreter (`use`) |
 | `ssvd/scripts.py` | runs the assembled script once in a subprocess (temp work dir, fail-fast) |
 | `ssvd/versions.py` | orchestrator: config validation, env assembly, dedup, `run_versions_step` |
+| `ssvd/registry.py` | registry schema validation + atomic config storage (`validate_config`, `save_config`, `load_config`, `list_programs`) |
 | `tests/` | unittest suite, one `test_*.py` per module, SSVD_HOME-redirect isolation |
 
 ## CLI commands
@@ -41,6 +42,13 @@
 - `dest` (optional): folder receiving finalized version dirs.
 - `before`/`after` (optional): root-level bash hook lists around download.
 - `variables` (optional): map merged into the versions-step environment; usable in `url` templates.
+
+## Registry validation and storage
+- `validate_config`: top-level keys ⊆ {program, versions, dest, before, after, variables}; unknown keys rejected; first violation raises `SsvdError` with the field path.
+- `program` matches `[\w.-]+`, no `..`; `versions` object with keys ⊆ {use, before, url, after}; `use` ∈ {bash, python, js} default bash; `url` strict list of non-empty strings (bare string invalid); at least one of url/after; `dest` string; root `before`/`after` string lists; `variables` string→string map.
+- Storage: one JSON file per program at `configs/<program>.json`; atomic (temp file in configs dir + `os.replace`, fsync, temp removed on failure); `configs/` created as needed.
+- `load_config` fails loudly on missing/malformed; `list_programs` returns sorted stems of `*.json`.
+- All paths honour `SSVD_HOME`.
 
 ## Versions step
 - Fields: `use` (bash default | python | js), `before`, `url` (strict list), `after`.
