@@ -1,10 +1,10 @@
 ## Resume
 - Covers: implementation constraints and conventions ssvd follows, mostly mirroring ssvs
 - Entry points: ssvd-spec.md §6; ~/ssvs for the proven patterns to copy
-- State: constraints fixed by spec v1.1; no code yet
+- State: constraints fixed by spec v1.1 and project conventions (AGENTS.md); skeleton follows them
 
 ## Language and packaging
-- Python 3, stdlib only — no third-party dependencies.
+- Python 3.12, stdlib only — no third-party dependencies.
 - Single package `ssvd/` + `bin/ssvd` bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"`.
 - Atomic writes everywhere (configs, cache, init artifacts): temp file + `os.replace` — pattern proven in ssvs.
 
@@ -14,6 +14,18 @@
 - Terminal paging: auto-page by terminal height (ENTER next page, `p` previous, `q` stop); numbers stay global across pages.
 - `--page-size N`: `0` prints everything, negative rejected; non-TTY prints everything, never prompts.
 - Small helpers (natural sort, pager, picker) are copied from ssvs rather than redesigned — consistency between the two CLIs is a feature; v1 decision, revisit if they drift.
+
+## Code structure (SOLID)
+
+- One responsibility per module/class; no god classes — keep files small, split as they grow.
+- Dedicated IO seam: `ssvd/console.py`'s `Console` owns stdin/stdout/stderr and TTY detection; constructed once in `cli.main()` and injected downward; no other module touches the streams directly.
+- Command handlers stay small and separate from parser construction (`cli.py` parses and dispatches only).
+
+## Test style
+
+- Given-When-Then with `# arrange` / `# act` / `# assert` comment-delimited blocks in every test.
+- Test method names follow the same format: `test_given_<x>_when_<y>_then_<z>`.
+- `unittest`, no pytest; one `tests/test_*.py` per module.
 
 ## Environment and networking
 - `SSVD_HOME` redirects all paths; `~`-expansion on all config paths.

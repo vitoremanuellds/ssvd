@@ -1,7 +1,20 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.1; no code yet
+- State: design settled in spec v1.1; skeleton implemented — CLI surface, paths, IO seam, exit codes; command logic pending
+
+## Modules
+
+| Module | Role |
+|---|---|
+| `bin/ssvd` | bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"` |
+| `ssvd/__main__.py` | `python -m ssvd` entry, delegates to `cli.main` |
+| `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
+| `ssvd/commands.py` | one small handler per command (stubs until their feature tasks) |
+| `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
+| `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion |
+| `ssvd/errors.py` | `SsvdError` runtime-error type |
+| `tests/` | unittest suite, one `test_*.py` per module, SSVD_HOME-redirect isolation |
 
 ## CLI commands
 | Command | Behavior |

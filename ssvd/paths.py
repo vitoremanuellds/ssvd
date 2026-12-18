@@ -1,0 +1,27 @@
+"""Filesystem paths for ssvd, all rooted at $SSVD_HOME (or ~/.ssvd)."""
+
+import os
+from pathlib import Path
+
+
+def home() -> Path:
+    """Base directory: $SSVD_HOME if set, else ~/.ssvd (~-expanded)."""
+    override = os.environ.get("SSVD_HOME")
+    if override:
+        return Path(override).expanduser()
+    return Path("~/.ssvd").expanduser()
+
+
+def configs_dir() -> Path:
+    """Registry directory: <home>/configs."""
+    return home() / "configs"
+
+
+def program_dest(program: str) -> Path:
+    """Default destination for a program: <home>/programs/<program>."""
+    return home() / "programs" / program
+
+
+def expand(path: str) -> Path:
+    """Expand ``~`` in a config-supplied path."""
+    return Path(path).expanduser()

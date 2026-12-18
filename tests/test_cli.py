@@ -1,0 +1,126 @@
+"""Tests for ssvd.cli — command surface, exit codes, and the launcher."""
+
+import contextlib
+import io
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from ssvd import cli
+from ssvd.console import Console
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = REPO_ROOT / "bin" / "ssvd"
+
+COMMANDS = {
+    "register": ["register", "prog", "cfg.json"],
+    "unregister": ["unregister", "prog"],
+    "list": ["list"],
+    "fetch": ["fetch", "prog"],
+    "current": ["current", "prog"],
+    "check": ["check", "prog", "v1"],
+}
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ssvd-cli-")
+        self._prev = os.environ.get("SSVD_HOME")
+        os.environ["SSVD_HOME"] = self.tmp
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        if self._prev is None:
+            os.environ.pop("SSVD_HOME", None)
+        else:
+            os.environ["SSVD_HOME"] = self._prev
+
+    def _run(self, argv):
+        """Run main() with fake streams; returns (exit, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        console = Console(stdin=io.StringIO(), stdout=out, stderr=err)
+        code = cli.main(argv, console=console)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_given_each_command_when_parsed_then_registered(self):
+        # arrange
+        parser = cli.build_parser()
+        # act / assert
+        for name, argv in COMMANDS.items():
+            with self.subTest(command=name):
+                args = parser.parse_args(argv)
+                self.assertEqual(args.command, name)
+
+    def test_given_stub_command_when_run_then_exit_1_with_not_implemented(self):
+        # arrange / act / assert
+        for name, argv in COMMANDS.items():
+            with self.subTest(command=name):
+                code, _, err = self._run(argv)
+                self.assertEqual(code, 1)
+                self.assertEqual(err, f"ssvd: {name} not implemented\n")
+
+    def test_given_fetch_args_when_parsed_then_name_index_and_flags(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["fetch", "prog", "b5123", "--all", "--force"])
+        # assert
+        self.assertEqual((args.program, args.version), ("prog", "b5123"))
+        self.assertTrue(args.all)
+        self.assertTrue(args.force)
+
+    def test_given_unregister_with_purge_when_parsed_then_flag_set(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["unregister", "prog", "--purge"])
+        # assert
+        self.assertTrue(args.purge)
+
+    def test_given_unknown_command_when_run_then_usage_error_exit_2(self):
+        # arrange
+        err = io.StringIO()
+        # act / assert
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                cli.main(["bogus"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_given_help_when_run_then_all_commands_listed_exit_0(self):
+        # arrange
+        out = io.StringIO()
+        # act / assert
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as ctx:
+                cli.main(["--help"])
+        self.assertEqual(ctx.exception.code, 0)
+        for name in COMMANDS:
+            self.assertIn(name, out.getvalue())
+
+    def test_given_stub_run_when_home_redirected_then_nothing_created(self):
+        # arrange / act
+        self._run(["fetch", "llama.cpp"])
+        # assert
+        self.assertEqual(list(Path(self.tmp).iterdir()), [])
+
+    def test_given_other_cwd_when_launcher_run_then_cli_executes(self):
+        # arrange
+        env = {**os.environ, "SSVD_HOME": self.tmp}
+        # act
+        proc = subprocess.run(
+            [str(LAUNCHER), "fetch", "llama.cpp"],
+            capture_output=True,
+            text=True,
+            cwd=self.tmp,
+            env=env,
+        )
+        # assert
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(proc.stderr, "ssvd: fetch not implemented\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

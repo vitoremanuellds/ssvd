@@ -1,0 +1,1 @@
+"""ssvd — Simple Software Version Downloader."""

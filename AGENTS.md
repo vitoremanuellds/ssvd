@@ -54,3 +54,14 @@ laaw sync workflow .
 ```
 
 <!-- laaw:end -->
+
+## Project Conventions
+
+Defaults for all ssvd work — tasks must follow these unless explicitly changed:
+
+- **Python 3.12** — the floor and target version (stdlib only).
+- **SOLID, single responsibility** — one concern per module/class; no god classes or god files; keep files small and split when they grow.
+- **Dedicated IO seam** — all stdin/stdout/stderr and TTY access goes through one module (`ssvd/console.py`, a `Console` instance injected from `main()`); no other module touches the streams directly.
+- **Test style** — Given-When-Then, with `# arrange` / `# act` / `# assert` comment-delimited blocks; test method names follow the same format: `test_given_<x>_when_<y>_then_<z>`; one `tests/test_*.py` per module; `unittest`, no pytest.
+- **Atomic writes** — temp file + `os.replace` for configs, cache, and any persisted artifact.
+- **Helpers from ssvs** — natural sort, pager, and picker are copied from `~/ssvs`, not redesigned.

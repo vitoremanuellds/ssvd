@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's mission, scope, tech stack, directory layout, and relationship to ssvs
 - Entry points: ssvd-spec.md (authoritative spec, v1.1); ~/ssvs (reference implementation)
-- State: greenfield — no code yet; spec v1.1 defines everything
+- State: skeleton in place — package, launcher, CLI stubs, path helpers, test scaffolding; spec v1.1 defines everything
 
 ## Mission
 - ssvd (Simple Software Version Downloader): a lightweight, dependency-free CLI.
@@ -17,7 +17,7 @@
 
 ## Tech stack
 - Python 3, stdlib only (`urllib.request`/`http.client`, `json`, `hashlib`, `subprocess`, `tempfile`, `argparse`).
-- Minimum Python version: unknown — spec says "Python 3"; ssvs pins 3.12; unconfirmed for ssvd.
+- Minimum Python version: 3.12 (project convention, matching ssvs).
 - Single package `ssvd/` + `bin/ssvd` bash launcher (ssvs pattern: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"`).
 
 ## Directory layout

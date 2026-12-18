@@ -1,0 +1,74 @@
+"""CLI surface: build the argparse parser and dispatch to command handlers.
+
+``cli`` owns no command logic — handlers live in :mod:`ssvd.commands` and
+receive a :class:`~ssvd.console.Console` (the IO seam).
+"""
+
+import argparse
+
+from . import commands
+from .console import Console
+from .errors import SsvdError
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The full ssvd command surface (spec §5)."""
+    parser = argparse.ArgumentParser(
+        prog="ssvd",
+        description="Simple Software Version Downloader.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("register", help="validate a config and register a program")
+    p.add_argument("program", help="program name (config filename)")
+    p.add_argument("config", help="path to the config JSON")
+
+    p = sub.add_parser("unregister", help="remove a program's config")
+    p.add_argument("program")
+    p.add_argument(
+        "--purge", action="store_true", help="also delete the destination folder"
+    )
+
+    p = sub.add_parser("list", help="list available versions, newest first")
+    p.add_argument("program", nargs="?", help="omit to list all programs")
+    p.add_argument("--page-size", type=int, default=None, help="0 prints everything")
+
+    p = sub.add_parser("fetch", help="download and finalize a version")
+    p.add_argument("program")
+    p.add_argument("version", nargs="?", help="version name or 1-based list index")
+    p.add_argument("--all", action="store_true", help="fetch every missing version")
+    p.add_argument("--force", action="store_true", help="re-download existing ones")
+
+    p = sub.add_parser("current", help="show versions present in the destination")
+    p.add_argument("program")
+
+    p = sub.add_parser("check", help="verify stored sha256 digests")
+    p.add_argument("program")
+    p.add_argument("version")
+
+    return parser
+
+
+_HANDLERS = {
+    "register": commands.register,
+    "unregister": commands.unregister,
+    "list": commands.list_versions,
+    "fetch": commands.fetch,
+    "current": commands.current,
+    "check": commands.check,
+}
+
+
+def main(argv: list[str] | None = None, console: Console | None = None) -> int:
+    """Dispatch one CLI invocation; returns the exit code.
+
+    0 success · 1 runtime error (``ssvd: <message>`` on stderr) ·
+    2 usage error (argparse default).
+    """
+    console = console if console is not None else Console()
+    args = build_parser().parse_args(argv)
+    try:
+        return _HANDLERS[args.command](console, args)
+    except SsvdError as err:
+        console.error(str(err))
+        return 1

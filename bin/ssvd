@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# ssvd launcher: run the ssvd CLI from this repo, passing all arguments through.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m ssvd "$@"

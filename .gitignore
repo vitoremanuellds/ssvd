@@ -1,3 +1,4 @@
-
 .laaw/
 .agents/
+__pycache__/
+*.pyc

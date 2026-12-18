@@ -1,0 +1,1 @@
+"""ssvd test suite — isolated via SSVD_HOME so the real home is untouched."""
