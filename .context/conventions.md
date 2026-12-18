@@ -1,7 +1,7 @@
 ## Resume
 - Covers: implementation constraints and conventions ssvd follows, mostly mirroring ssvs
 - Entry points: ssvd-spec.md §6; ~/ssvs for the proven patterns to copy
-- State: constraints fixed by spec v1.1 and project conventions (AGENTS.md); skeleton follows them
+- State: constraints fixed by spec v1.2 and project conventions (AGENTS.md); skeleton and versions pipeline follow them
 
 ## Language and packaging
 - Python 3.12, stdlib only — no third-party dependencies.
@@ -29,8 +29,8 @@
 
 ## Environment and networking
 - `SSVD_HOME` redirects all paths; `~`-expansion on all config paths.
-- `GITHUB_TOKEN` honored as bearer token on api.github.com requests (rate limits).
-- `RESULT` size guard: warn above 100 KiB and rely on `RESULT_FILE` (env vars bounded ~128 KiB on Linux).
+- `GITHUB_TOKEN` is not the CLI's concern: the environment passes through untouched into the versions step; the user's script authenticates itself (e.g. `os.environ.get("GITHUB_TOKEN")`).
+- `RESULT`/`RESULT_FILE` hold the first body, set only when ≤100 KiB (else unset + stderr warning); every body is a file `RESULT_FILE_1..N` with `RESULT_COUNT` (env vars bounded ~128 KiB on Linux).
 
 ## Testing
 - Tests mirror ssvs: one `tests/test_*.py` per module.

@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.1; skeleton implemented — CLI surface, paths, IO seam, exit codes; command logic pending
+- State: design settled in spec v1.2; skeleton (CLI surface, paths, IO seam, exit codes) and versions pipeline (pairs/glue/scripts/versions) implemented; command logic pending
 
 ## Modules
 
@@ -14,6 +14,10 @@
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
+| `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) |
+| `ssvd/glue.py` | assembles before + fetch glue + after into one script per interpreter (`use`) |
+| `ssvd/scripts.py` | runs the assembled script once in a subprocess (temp work dir, fail-fast) |
+| `ssvd/versions.py` | orchestrator: config validation, env assembly, dedup, `run_versions_step` |
 | `tests/` | unittest suite, one `test_*.py` per module, SSVD_HOME-redirect isolation |
 
 ## CLI commands
@@ -39,12 +43,15 @@
 - `variables` (optional): map merged into the versions-step environment; usable in `url` templates.
 
 ## Versions step
-- Fields: `use` (bash default | python | js), `before`, `url`, `after`.
+- Fields: `use` (bash default | python | js), `before`, `url` (strict list), `after`.
 - Modes: url only → source already returns normalized pairs; url + after → fetch then transform; after only → transform-only (offline/scripted); neither → invalid, `register` rejects.
-- Flow: `before` commands (exported vars feed url templating) → `url` templated with `{VAR}` from `variables`, before-vars, built-ins (`{program}`, `{dest}`) → fetch (GET, follow redirects, `GITHUB_TOKEN` bearer on api.github.com) → `after`.
-- `after` input: body on stdin, plus env `RESULT` (may truncate; warn above 100 KiB) and `RESULT_FILE` (full body path).
-- `after` output: normalized pairs on stdout, one JSON object per line — `version` + `url` required; `tags`, `sha256` (bare hex), `date` optional; extra fields ignored.
-- Interpreter contract: bash stdout is the result; python/js read stdin or `RESULT_FILE` and print pairs; exit 0 = success, non-zero aborts with the stage's stderr shown.
+- One process: CLI concatenates before + fetch glue + after into one temp script in the `use` interpreter and runs it once — variables stay in scope; no env-diff enumeration.
+- Flow: `before` (vars feed url templating) → each `url` fetched (GET, follow redirects, 60s timeout; env passes through untouched — the user's script handles auth like `GITHUB_TOKEN`) → `after`.
+- `{VAR}` resolution by direct name lookup in the script (bash `${!name}`, python `globals()`, js `eval`), fallback `variables` map, then built-ins (`{program}`, `{dest}`); before-vars win on conflict; unresolved → error.
+- Fetch bodies: files `RESULT_FILE_1..N` in the work dir + `RESULT_COUNT`; `RESULT`/`RESULT_FILE` = first body, set only when ≤100 KiB (else unset + stderr warning). stdin is never used for bodies.
+- Output: normalized pairs on stdout, one JSON object per line — `version` + `url` required; `tags`, `sha256` (bare hex), `date` optional; extra fields ignored.
+- Dedup: pairs form one stream in url order; same `version` → first occurrence wins, later duplicates dropped with a per-pair stderr warning; differing fields on dropped duplicates ignored.
+- Fail-fast: any non-zero script exit aborts with the script's stderr in `SsvdError`; no partial pair streams.
 
 ## Fetch lifecycle
 1. Versions step → normalized pairs; select by name, index, picker, `--all`, or `--force`.

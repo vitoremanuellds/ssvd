@@ -1,0 +1,60 @@
+"""Normalized version pairs — the versions step's output contract."""
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from .errors import SsvdError
+
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+@dataclass
+class Pair:
+    """One software version: required ``version``/``url``, optional extras."""
+
+    version: str
+    url: str
+    tags: list[str] = field(default_factory=list)
+    sha256: str | None = None
+    date: str | None = None
+
+
+def parse_pairs(text: str) -> list[Pair]:
+    """Parse normalized JSONL: one JSON object per line.
+
+    ``version`` and ``url`` are required; ``sha256`` must be bare hex;
+    extra fields are ignored. Bad lines raise :class:`SsvdError`.
+    """
+    pairs: list[Pair] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as err:
+            raise SsvdError(f"pair line {lineno}: not valid JSON ({err.msg})") from err
+        if not isinstance(obj, dict):
+            raise SsvdError(f"pair line {lineno}: expected a JSON object")
+        for required in ("version", "url"):
+            value = obj.get(required)
+            if not isinstance(value, str) or not value:
+                raise SsvdError(f"pair line {lineno}: missing or empty '{required}'")
+        sha256 = obj.get("sha256")
+        if sha256 is not None and (
+            not isinstance(sha256, str) or not _SHA256_RE.match(sha256)
+        ):
+            raise SsvdError(f"pair line {lineno}: 'sha256' must be bare 64-char hex")
+        tags = obj.get("tags")
+        if tags is None:
+            tags = []
+        elif not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+            raise SsvdError(f"pair line {lineno}: 'tags' must be a list of strings")
+        date = obj.get("date")
+        if date is not None and not isinstance(date, str):
+            raise SsvdError(f"pair line {lineno}: 'date' must be a string")
+        pairs.append(
+            Pair(version=obj["version"], url=obj["url"], tags=tags, sha256=sha256, date=date)
+        )
+    return pairs
