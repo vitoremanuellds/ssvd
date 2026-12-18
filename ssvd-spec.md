@@ -185,13 +185,19 @@ above that it is unset and a warning goes to stderr — scripts should rely on
 3. Download to `<dest>/.parts/<version>.part` (create `.parts` as needed).
 4. Verify `sha256` when the pair provides one (stream-hash the `.part`;
    mismatch = hard failure, file discarded).
-5. Run root `before` (bash).
-6. Create temp dir `TMP`; run root `after` commands sequentially with env
-   (see 4.1). Fail-fast: first non-zero exit aborts; temp discarded.
-7. Finalize: if `after` produced `<dest>/<version>`, done. Otherwise move the
-   completed `TMP` contents into `<dest>/<version>` via `os.replace`/rename
-   semantics (atomic on same filesystem; `.parts` and temp on `$SSVD_HOME`).
+5. Create temp dir `TMP` (under `$SSVD_HOME/tmp`, same filesystem as dest);
+   move the verified `.part` into `TMP` — the version workspace always
+   contains the artifact, and `{archive}` points at the `TMP` copy.
+6. Run root `before` (bash), then root `after` commands sequentially with env
+   (see 4.1). Fail-fast: first non-zero exit aborts; the `.part`, `TMP`, and
+   any partial `dest/<version>` are removed — dest stays clean.
+7. Finalize: if `after` produced `<dest>/<version>`, done. Otherwise `TMP`
+   becomes `<dest>/<version>` via `os.rename`/move semantics (atomic on the
+   same filesystem; cross-device falls back to `shutil.move`; `.parts` and
+   temp on `$SSVD_HOME`). With `--force` over an existing dir, the old dir is
+   swapped aside only at finalize and restored untouched on any failure.
 8. `dest/<version>` exists only when fully complete — `ssvs` may list it.
+   Dot-prefixed dest entries (`.parts`) never appear in listings.
 
 ### 4.1 Environment for root hooks
 

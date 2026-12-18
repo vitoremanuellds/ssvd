@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.2; skeleton, versions pipeline, registry (`register`), and `list` implemented; `unregister`/`fetch`/`current`/`check` pending
+- State: design settled in spec v1.2; versions pipeline, registry (`register`), `list`, and `fetch` implemented; `unregister`/`current`/`check` pending
 
 ## Modules
 
@@ -10,9 +10,10 @@
 | `bin/ssvd` | bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"` |
 | `ssvd/__main__.py` | `python -m ssvd` entry, delegates to `cli.main` |
 | `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
-| `ssvd/commands.py` | one small handler per command (`register` + `list` implemented; `unregister`/`fetch`/`current`/`check` stubs) |
+| `ssvd/commands.py` | one small handler per command (`register`/`list`/`fetch` implemented; `unregister`/`current`/`check` stubs) |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
-| `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion |
+| `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root helpers |
+| `ssvd/fetch.py` | fetch lifecycle: version selection, streamed download + sha256, root hooks, atomic finalize |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
 | `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) + `natural_key`/`sort_versions` (newest-first ordering) |
 | `ssvd/glue.py` | assembles before + fetch glue + after into one script per interpreter (`use`) |
@@ -63,13 +64,13 @@
 - Fail-fast: any non-zero script exit aborts with the script's stderr in `SsvdError`; no partial pair streams.
 
 ## Fetch lifecycle
-1. Versions step → normalized pairs; select by name, index, picker, `--all`, or `--force`.
-2. Download to `<dest>/.parts/<version>.part` (create `.parts` as needed).
-3. Verify `sha256` when the pair provides one (stream-hash the `.part`; mismatch = hard failure, file discarded).
-4. Root `before` (bash).
-5. Create temp dir `TMP`; run root `after` sequentially; fail-fast, temp discarded on any non-zero exit.
-6. Finalize: if `after` produced `<dest>/<version>`, done; otherwise move `TMP` contents into `<dest>/<version>` via `os.replace`/rename semantics (atomic on same filesystem; `.parts` and temp on `$SSVD_HOME`).
-7. `dest/<version>` exists only when fully complete — ssvs may list it.
+1. Versions step (always live) → normalized pairs; select by name, 1-based newest-first index, picker (TTY) / list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), or explicit version — existing without `--force` is an error.
+2. Download streamed to `<dest>/.parts/<version>.part` (create `.parts` as needed), sha256 hashed while writing; mismatch or network failure discards the `.part`.
+3. Create temp dir `TMP` under `$SSVD_HOME/tmp`; the verified `.part` moves into `TMP` before hooks — the artifact is always in TMP and `{archive}` points at it.
+4. Root `before` then `after`, one command string at a time via `bash -c` in TMP, fail-fast; output captured, stderr surfaced on failure.
+5. Finalize: if `after` produced `<dest>/<version>`, keep it; otherwise `TMP` becomes `<dest>/<version>` (rename; `shutil.move` cross-device). `--force` swap-aside: the old dir is renamed aside (dot-prefixed) only at finalize and restored untouched on any failure.
+6. Failure cleanup: `.part`, `TMP`, and any run-created `dest/<version>` removed; pre-existing dest untouched. `dest/<version>` exists only when fully complete — ssvs may list it.
+7. Dot-prefixed dest entries (`.parts`, swap-aside dirs) never appear in `list`/`current` listings.
 
 ## Root hook environment
 - Env: `PROGRAM`, `VERSION`, `TAG`, `ARCHIVE`, `DEST`, `TMP`, `SSVD_HOME`.
