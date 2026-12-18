@@ -79,9 +79,13 @@ _svd_fetch() {
     wget -q -U ssvd -O "$_out" "$_url" || return 1
   else
     python3 -c 'import sys, urllib.request
-_req = urllib.request.Request(sys.argv[1], headers={"User-Agent": "ssvd"})
-with urllib.request.urlopen(_req, timeout=60) as _r, open(sys.argv[2], "wb") as _f:
-    _f.write(_r.read())' "$_url" "$_out" || return 1
+try:
+    _req = urllib.request.Request(sys.argv[1], headers={"User-Agent": "ssvd"})
+    with urllib.request.urlopen(_req, timeout=60) as _r, open(sys.argv[2], "wb") as _f:
+        _f.write(_r.read())
+except Exception as _e:
+    print(f"ssvd: fetch failed: {_e}", file=sys.stderr)
+    sys.exit(1)' "$_url" "$_out" || return 1
   fi
 }
 
