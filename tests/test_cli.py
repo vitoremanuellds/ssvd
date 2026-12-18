@@ -55,12 +55,31 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(args.command, name)
 
     def test_given_stub_command_when_run_then_exit_1_with_not_implemented(self):
-        # arrange / act / assert
-        for name, argv in COMMANDS.items():
+        # arrange: register has a real handler; the rest are stubs
+        stub_commands = {n: a for n, a in COMMANDS.items() if n != "register"}
+        # act / assert
+        for name, argv in stub_commands.items():
             with self.subTest(command=name):
                 code, _, err = self._run(argv)
                 self.assertEqual(code, 1)
                 self.assertEqual(err, f"ssvd: {name} not implemented\n")
+
+    def test_given_register_without_program_when_parsed_then_program_is_none(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["register", "cfg.json"])
+        # assert
+        self.assertIsNone(args.program)
+        self.assertEqual(args.config, "cfg.json")
+
+    def test_given_register_with_program_when_parsed_then_both_set(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["register", "prog", "cfg.json"])
+        # assert
+        self.assertEqual((args.program, args.config), ("prog", "cfg.json"))
 
     def test_given_fetch_args_when_parsed_then_name_index_and_flags(self):
         # arrange

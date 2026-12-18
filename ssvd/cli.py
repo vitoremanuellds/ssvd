@@ -20,7 +20,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("register", help="validate a config and register a program")
-    p.add_argument("program", help="program name (config filename)")
+    p.add_argument(
+        "program",
+        nargs="?",
+        help="program name (config filename); omit to use the config's 'program' field",
+    )
     p.add_argument("config", help="path to the config JSON")
 
     p = sub.add_parser("unregister", help="remove a program's config")
