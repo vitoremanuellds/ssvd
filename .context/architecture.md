@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.2; skeleton, versions pipeline, and registry (validation/storage + `register` command) implemented; other command logic pending
+- State: design settled in spec v1.2; skeleton, versions pipeline, registry (`register`), and `list` implemented; `unregister`/`fetch`/`current`/`check` pending
 
 ## Modules
 
@@ -10,12 +10,13 @@
 | `bin/ssvd` | bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"` |
 | `ssvd/__main__.py` | `python -m ssvd` entry, delegates to `cli.main` |
 | `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
-| `ssvd/commands.py` | one small handler per command (`register` implemented; `unregister`/`list`/`fetch`/`current`/`check` stubs) |
+| `ssvd/commands.py` | one small handler per command (`register` + `list` implemented; `unregister`/`fetch`/`current`/`check` stubs) |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
-| `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) |
+| `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) + `natural_key`/`sort_versions` (newest-first ordering) |
 | `ssvd/glue.py` | assembles before + fetch glue + after into one script per interpreter (`use`) |
+| `ssvd/pager.py` | line-based pager copied from ssvs (Console-adapted): global numbering, paging, optional selection |
 | `ssvd/scripts.py` | runs the assembled script once in a subprocess (temp work dir, fail-fast) |
 | `ssvd/versions.py` | orchestrator: config validation, env assembly, dedup, `run_versions_step` |
 | `ssvd/registry.py` | registry schema validation + atomic config storage (`validate_config`, `save_config`, `load_config`, `list_programs`) |
@@ -26,7 +27,7 @@
 |---|---|
 | `register [program] <config.json>` | validate schema, smoke-test source once, then store (all-or-nothing); print `found N versions`; already-registered → error; CLI `program` arg wins over the config's field |
 | `unregister <program> [--purge]` | config only by default (downloads are the user's); `--purge` also deletes dest; never deletes silently |
-| `list [program] [--page-size N]` | numbered, newest-first; ✓ marks versions in dest; no program → one-liners (name + count + newest) |
+| `list [program] [--page-size N]` | numbered, newest-first (natural order); ✓ marks versions in dest; source-backed via the versions step; no program → dest-based one-liners (name + count + newest), no network |
 | `fetch <program> [version] [--all] [--force]` | download + verify + hooks + finalize |
 | `current <program>` | version dirs present in dest |
 | `check <program> <version>` | recompute sha256 of stored archive metadata; report ok/mismatch |
