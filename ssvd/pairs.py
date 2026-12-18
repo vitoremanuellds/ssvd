@@ -58,3 +58,25 @@ def parse_pairs(text: str) -> list[Pair]:
             Pair(version=obj["version"], url=obj["url"], tags=tags, sha256=sha256, date=date)
         )
     return pairs
+
+
+def natural_key(name: str) -> list:
+    """Split ``name`` into alternating text and digit chunks; digit chunks become ints.
+
+    ``re.split`` with a capture group places digit runs at odd indices and
+    digit-free text at even ones, so two keys never compare an ``int`` against
+    a ``str`` at the same position.
+    """
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", name)]
+
+
+def sort_versions(pairs: list[Pair]) -> list[Pair]:
+    """Newest first in natural order — ``b5000`` before ``b4000``, ``v1.10``
+    before ``v1.9`` (mirrors ssvs: index 1 = newest). Equal natural keys
+    tie-break by full version string, so the order is deterministic.
+    """
+    return sorted(
+        pairs,
+        key=lambda pair: (natural_key(pair.version), pair.version),
+        reverse=True,
+    )

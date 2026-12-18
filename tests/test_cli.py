@@ -55,8 +55,10 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(args.command, name)
 
     def test_given_stub_command_when_run_then_exit_1_with_not_implemented(self):
-        # arrange: register has a real handler; the rest are stubs
-        stub_commands = {n: a for n, a in COMMANDS.items() if n != "register"}
+        # arrange: register and list have real handlers; the rest are stubs
+        stub_commands = {
+            n: a for n, a in COMMANDS.items() if n not in ("register", "list")
+        }
         # act / assert
         for name, argv in stub_commands.items():
             with self.subTest(command=name):

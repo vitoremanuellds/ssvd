@@ -1,8 +1,8 @@
 """Command handlers — one small function per CLI command.
 
-``register`` is implemented; the remaining handlers are v1 skeleton stubs
-that raise :class:`~ssvd.errors.SsvdError` (exit 1) until their feature
-tasks land.
+``register`` and ``list`` are implemented; the remaining handlers are v1
+skeleton stubs that raise :class:`~ssvd.errors.SsvdError` (exit 1) until
+their feature tasks land.
 """
 
 import json
@@ -11,7 +11,10 @@ from pathlib import Path
 
 from .console import Console
 from .errors import SsvdError
-from .registry import list_programs, save_config, validate_config
+from .pager import paginate, resolve_page_size
+from .pairs import Pair, natural_key, sort_versions
+from .paths import expand, program_dest
+from .registry import list_programs, load_config, save_config, validate_config
 from .versions import run_versions_step
 
 
@@ -55,6 +58,74 @@ def _read_config(path_str: str) -> dict:
     return config
 
 
+def list_versions(console: Console, args: Namespace) -> int:
+    """List versions newest-first, or one summary line per program.
+
+    With a program: run its versions step once, sort newest-first in natural
+    order, mark versions present in dest with ✓, then page. Without: numbered
+    dest-based one-liners (name + count + newest) — no network.
+    """
+    if args.program is None:
+        return _list_all(console, args)
+    return _list_one(console, args.program, args.page_size)
+
+
+def _list_one(console: Console, program: str, page_size: int | None) -> int:
+    config = load_config(program)
+    pairs = sort_versions(run_versions_step(config, console))
+    dest = _dest_for(config, program)
+    paginate(
+        console,
+        pairs,
+        _render_pair(dest),
+        page_size=resolve_page_size(console, page_size),
+    )
+    return 0
+
+
+def _list_all(console: Console, args: Namespace) -> int:
+    rows = []
+    for name in list_programs():
+        dest = _dest_for(load_config(name), name)
+        versions = _version_dirs(dest)
+        newest = max(versions, key=lambda v: (natural_key(v), v)) if versions else "-"
+        rows.append(f"{name}  {len(versions)}  {newest}")
+    paginate(
+        console, rows, str, page_size=resolve_page_size(console, args.page_size)
+    )
+    return 0
+
+
+def _dest_for(config: dict, program: str) -> Path:
+    """The program's dest: the config's ``dest`` (expanded) or the default."""
+    dest = config.get("dest")
+    if isinstance(dest, str) and dest:
+        return expand(dest)
+    return program_dest(program)
+
+
+def _version_dirs(dest: Path) -> list[str]:
+    if not dest.is_dir():
+        return []
+    return [entry.name for entry in dest.iterdir() if entry.is_dir()]
+
+
+def _render_pair(dest: Path):
+    """Line renderer: version, date, tags, and ✓ when in dest."""
+
+    def render(pair: Pair) -> str:
+        parts = [pair.version]
+        if pair.date:
+            parts.append(pair.date)
+        if pair.tags:
+            parts.append(",".join(pair.tags))
+        if (dest / pair.version).is_dir():
+            parts.append("✓")
+        return "  ".join(parts)
+
+    return render
+
+
 def _stub(name: str):
     def handler(console: Console, args: Namespace) -> int:
         raise SsvdError(f"{name} not implemented")
@@ -63,7 +134,6 @@ def _stub(name: str):
 
 
 unregister = _stub("unregister")
-list_versions = _stub("list")
 fetch = _stub("fetch")
 current = _stub("current")
 check = _stub("check")

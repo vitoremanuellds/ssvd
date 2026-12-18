@@ -22,6 +22,21 @@ PAIRS = [
     {"version": "b2", "url": "https://example.com/b2.tar.gz"},
 ]
 
+PAIRS_RICH = [
+    {
+        "version": "v1.9",
+        "url": "https://example.com/v1.9.tar.gz",
+        "date": "2026-01-01",
+        "tags": ["stable"],
+    },
+    {
+        "version": "v1.10",
+        "url": "https://example.com/v1.10.tar.gz",
+        "date": "2026-01-02",
+        "tags": ["rc", "nightly"],
+    },
+]
+
 
 def _jsonl(pairs: list[dict]) -> bytes:
     return ("\n".join(json.dumps(p) for p in pairs) + "\n").encode()
@@ -47,6 +62,8 @@ class RegisterTests(unittest.TestCase):
     def setUpClass(cls):
         ROUTES.clear()
         ROUTES["/a"] = _jsonl(PAIRS)
+        ROUTES["/rich"] = _jsonl(PAIRS_RICH)
+        ROUTES["/empty"] = b""
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -204,6 +221,179 @@ class RegisterTests(unittest.TestCase):
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "found 2 versions\n")
+
+
+class ListTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        ROUTES.clear()
+        ROUTES["/a"] = _jsonl(PAIRS)
+        ROUTES["/rich"] = _jsonl(PAIRS_RICH)
+        ROUTES["/empty"] = b""
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self._prev = os.environ.get("SSVD_HOME")
+        self.tmp = tempfile.mkdtemp(prefix="ssvd-list-")
+        os.environ["SSVD_HOME"] = self.tmp
+        self.console = Console(
+            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
+        )
+
+    def tearDown(self):
+        if self._prev is None:
+            os.environ.pop("SSVD_HOME", None)
+        else:
+            os.environ["SSVD_HOME"] = self._prev
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _register(self, program: str = "testprog", **top) -> dict:
+        config = {
+            "program": program,
+            "versions": {"url": [f"{self.base}/a"]},
+            **top,
+        }
+        registry.save_config(config)
+        return config
+
+    def _list(self, program: str | None = "testprog", page_size=None) -> int:
+        args = Namespace(program=program, page_size=page_size)
+        return commands.list_versions(self.console, args)
+
+    # --- list <program> -----------------------------------------------------
+
+    def test_given_registered_program_when_listed_then_newest_first_numbered(self):
+        # arrange
+        self._register()
+        # act
+        code = self._list()
+        # assert: non-TTY console prints everything; natural order b2 > b1
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
+
+    def test_given_version_in_dest_when_listed_then_checkmark(self):
+        # arrange
+        self._register()
+        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        # act
+        self._list()
+        # assert
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1  ✓\n")
+
+    def test_given_custom_dest_when_listed_then_checkmark_uses_config_dest(self):
+        # arrange
+        custom = Path(self.tmp) / "mydest"
+        self._register(dest=str(custom))
+        (custom / "b2").mkdir(parents=True)
+        # act
+        self._list()
+        # assert
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2  ✓\n2. b1\n")
+
+    def test_given_date_and_tags_when_listed_then_shown_in_line(self):
+        # arrange
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/rich"]}}
+        )
+        # act
+        self._list()
+        # assert: v1.10 > v1.9 naturally; date and tags rendered
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "1. v1.10  2026-01-02  rc,nightly\n2. v1.9  2026-01-01  stable\n",
+        )
+
+    def test_given_empty_pair_stream_when_listed_then_nothing_printed(self):
+        # arrange
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/empty"]}}
+        )
+        # act
+        code = self._list()
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    def test_given_unregistered_program_when_listed_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._list(program="ghost")
+        self.assertIn("not registered", str(ctx.exception))
+
+    def test_given_dead_source_when_listed_then_error_and_nothing_printed(self):
+        # arrange
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        )
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._list()
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    # --- list (no program) ---------------------------------------------------
+
+    def test_given_no_program_when_listed_then_dest_based_one_liners(self):
+        # arrange: two programs; testprog has one version dir (b1), other none
+        self._register("testprog")
+        registry.save_config(
+            {"program": "otherprog", "versions": {"url": ["https://x/y"]}}
+        )
+        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        # act
+        code = self._list(program=None)
+        # assert
+        self.assertEqual(code, 0)
+        out = self.console.stdout.getvalue()
+        self.assertIn("1. otherprog  0  -\n", out)
+        self.assertIn("2. testprog  1  b1\n", out)
+
+    def test_given_no_programs_when_listed_without_program_then_nothing(self):
+        # arrange / act
+        code = self._list(program=None)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    def test_given_no_program_when_listed_then_no_network(self):
+        # arrange: program points at a dead url; no-arg mode must not fetch it
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        )
+        # act
+        code = self._list(program=None)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("testprog  0  -", self.console.stdout.getvalue())
+
+    # --- page size / cli integration ------------------------------------------
+
+    def test_given_negative_page_size_when_run_through_cli_then_exit_2(self):
+        # arrange
+        self._register()
+        # act / assert: argparse rejects it as a usage error
+        from ssvd import cli
+
+        with self.assertRaises(SystemExit) as ctx:
+            cli.main(["list", "testprog", "--page-size", "-1"], console=self.console)
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_given_list_argv_when_run_through_cli_then_exit_0(self):
+        # arrange
+        self._register()
+        from ssvd import cli
+        # act
+        code = cli.main(["list", "testprog", "--page-size", "0"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
 
 
 if __name__ == "__main__":

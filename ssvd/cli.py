@@ -11,6 +11,19 @@ from .console import Console
 from .errors import SsvdError
 
 
+def _non_negative_int(value: str) -> int:
+    """argparse type: non-negative int, else a usage error (exit 2)."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer: {value!r}")
+    if number < 0:
+        raise argparse.ArgumentTypeError(
+            f"page size must be non-negative, got {number}"
+        )
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The full ssvd command surface (spec §5)."""
     parser = argparse.ArgumentParser(
@@ -35,7 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("list", help="list available versions, newest first")
     p.add_argument("program", nargs="?", help="omit to list all programs")
-    p.add_argument("--page-size", type=int, default=None, help="0 prints everything")
+    p.add_argument(
+        "--page-size", type=_non_negative_int, default=None, help="0 prints everything"
+    )
 
     p = sub.add_parser("fetch", help="download and finalize a version")
     p.add_argument("program")
