@@ -23,7 +23,7 @@
 ## CLI commands
 | Command | Behavior |
 |---|---|
-| `register <program> <config.json>` | validate schema, store config, smoke-test source once, print `found N versions` |
+| `register [program] <config.json>` | validate schema, smoke-test source once, then store (all-or-nothing); print `found N versions`; already-registered → error; CLI `program` arg wins over the config's field |
 | `unregister <program> [--purge]` | config only by default (downloads are the user's); `--purge` also deletes dest; never deletes silently |
 | `list [program] [--page-size N]` | numbered, newest-first; ✓ marks versions in dest; no program → one-liners (name + count + newest) |
 | `fetch <program> [version] [--all] [--force]` | download + verify + hooks + finalize |

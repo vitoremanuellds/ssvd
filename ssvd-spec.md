@@ -213,7 +213,7 @@ substituted into hook command strings before execution.
 ## 5. CLI Commands
 
 ```
-ssvd register <program> <config.json>          # validate, store, smoke-test source
+ssvd register [program] <config.json>          # validate, smoke-test, store
 ssvd unregister <program> [--purge]            # remove config; --purge also deletes dest
 ssvd list [program] [--page-size N]            # numbered, newest-first; ✓ = in dest
 ssvd fetch <program> [version] [--all] [--force]  # download + finalize
@@ -223,10 +223,16 @@ ssvd check <program> <version>                 # verify sha256 of downloaded fol
 
 Behavior notes:
 
-- **register**: validate schema (program name regex, `use` ∈ {bash, python,
-  js}, url/after combination rule, template variables resolvable), store at
-  `$SSVD_HOME/configs/<program>.json`, then run the versions step once and
-  print `found N versions` (fails loudly if the source is broken).
+- **register**: `program` is optional — without it the config's `program`
+  field is used; with both, the CLI argument wins and the stored config is
+  rewritten to match. Validate schema (program name regex, `use` ∈ {bash,
+  python, js}, url/after combination rule, template variables resolvable —
+  resolvability is enforced by the smoke test, not statically), then smoke-test
+  the source once (run the versions step once). **All-or-nothing**: store at
+  `$SSVD_HOME/configs/<program>.json` only after a successful smoke test, then
+  print `found N versions`. An already-registered program is an error
+  (`unregister` it first). A broken source fails loudly: exit 1, nothing
+  stored.
 - **list**: numbered, newest-first in **natural order** (matching ssvs:
   `b5000` before `b4000`, `v1.10` before `v1.9`; index 1 = newest) so indexes
   are interchangeable between `ssvd list` and `ssvs use`. `date` is displayed
