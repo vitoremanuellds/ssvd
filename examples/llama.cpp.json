@@ -1,0 +1,42 @@
+{
+  "program": "llama.cpp",
+  "versions": {
+    "use": "python",
+    "url": [
+      "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100"
+    ],
+    "after": [
+      "import json, os",
+      "releases = json.load(open(os.environ['RESULT_FILE_1'], encoding='utf-8'))",
+      "variables = json.loads(os.environ.get('SSVD_VARIABLES') or '{}')",
+      "asset = variables.get('asset', '')",
+      "for release in releases:",
+      "    tag = release.get('tag_name') or ''",
+      "    prefix = 'llama-' + tag + '-bin-' + asset",
+      "    matches = [a for a in release.get('assets', [])",
+      "               if a.get('name', '').startswith(prefix + '.')]",
+      "    if not matches:",
+      "        continue",
+      "    found = matches[0]",
+      "    pair = {'version': tag, 'url': found['browser_download_url']}",
+      "    digest = found.get('digest') or ''",
+      "    if digest.startswith('sha256:'):",
+      "        pair['sha256'] = digest[7:]",
+      "    if release.get('published_at'):",
+      "        pair['date'] = release['published_at']",
+      "    print(json.dumps(pair))"
+    ]
+  },
+  "variables": {
+    "asset": "ubuntu-x64"
+  },
+  "before": [
+    "mkdir -p {dest}"
+  ],
+  "after": [
+    "tar -xzf {archive} -C {tmp}",
+    "mkdir -p {dest}/{version}",
+    "mv {tmp}/llama-{version}/* {dest}/{version}",
+    "mv {archive} {dest}/{version}/"
+  ]
+}
