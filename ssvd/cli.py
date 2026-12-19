@@ -51,6 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--page-size", type=_non_negative_int, default=None, help="0 prints everything"
     )
+    p.add_argument(
+        "--cached",
+        action="store_true",
+        help="serve the cached pair stream (no network)",
+    )
 
     p = sub.add_parser("fetch", help="download and finalize a version")
     p.add_argument("program")

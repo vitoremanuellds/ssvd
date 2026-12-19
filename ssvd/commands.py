@@ -49,8 +49,17 @@ def register(console: Console, args: Namespace) -> int:
     validate_config(config)
     pairs = run_versions_step(config, console)  # smoke test, before storing
     save_config(config)
+    _seed_cache(console, program, pairs)
     console.write(f"found {len(pairs)} versions")
     return 0
+
+
+def _seed_cache(console: Console, program: str, pairs: list[Pair]) -> None:
+    """Best-effort versions-cache write; failure warns, never fails the run."""
+    try:
+        cache.save_versions(program, pairs)
+    except OSError as err:
+        console.error(f"warning: could not cache versions for '{program}': {err}")
 
 
 def _read_config(path_str: str) -> dict:
@@ -75,14 +84,33 @@ def list_versions(console: Console, args: Namespace) -> int:
     dest-based one-liners (name + count + newest) — no network.
     """
     if args.program is None:
-        return _list_all(console, args)
+        return _list_all(console, args)  # --cached ignored without a program
+    if args.cached:
+        return _list_cached(console, args.program, args.page_size)
     return _list_one(console, args.program, args.page_size)
 
 
 def _list_one(console: Console, program: str, page_size: int | None) -> int:
     config = load_config(program)
-    pairs = sort_versions(run_versions_step(config, console))
+    pairs = run_versions_step(config, console)
+    _seed_cache(console, program, pairs)  # cache the stream as emitted, raw
+    pairs = sort_versions(pairs)  # sorting is display order, not cache order
     dest = _dest_for(config, program)
+    paginate(
+        console,
+        pairs,
+        _render_pair(dest),
+        page_size=resolve_page_size(console, page_size),
+    )
+    return 0
+
+
+def _list_cached(console: Console, program: str, page_size: int | None) -> int:
+    """Serve the cached pair stream — no network, no versions step."""
+    config = load_config(program)  # loud refusal when unregistered
+    pairs = sort_versions(cache.load_versions(program))
+    dest = _dest_for(config, program)
+    console.write(f"cached {cache.cache_age(program)} ago")
     paginate(
         console,
         pairs,

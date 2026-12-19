@@ -14,6 +14,7 @@ from pathlib import Path
 from ssvd import cache, commands, registry
 from ssvd.console import Console
 from ssvd.errors import SsvdError
+from ssvd.pairs import Pair
 
 ROUTES: dict[str, bytes] = {}
 
@@ -223,6 +224,18 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(self.console.stdout.getvalue(), "found 2 versions\n")
 
 
+    def test_given_registered_when_smoke_tested_then_versions_cache_seeded(self):
+        # arrange
+        config = self._url_config()
+        # act
+        code = self._register(config)
+        # assert: list --cached works immediately after registering
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+
+
 class ListTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -265,7 +278,11 @@ class ListTests(unittest.TestCase):
         return config
 
     def _list(self, program: str | None = "testprog", page_size=None) -> int:
-        args = Namespace(program=program, page_size=page_size)
+        args = Namespace(program=program, page_size=page_size, cached=False)
+        return commands.list_versions(self.console, args)
+
+    def _list_cached(self, program: str | None = "testprog", page_size=None) -> int:
+        args = Namespace(program=program, page_size=page_size, cached=True)
         return commands.list_versions(self.console, args)
 
     # --- list <program> -----------------------------------------------------
@@ -373,6 +390,149 @@ class ListTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("testprog  0  -", self.console.stdout.getvalue())
 
+    # --- versions cache: --cached and refresh ----------------------------------
+
+    def test_given_registered_program_when_listed_then_versions_cache_written(self):
+        # arrange
+        self._register()
+        # act
+        self._list()
+        # assert
+        cached = cache.load_versions("testprog")
+        self.assertEqual([p.version for p in cached], ["b1", "b2"])
+
+    def test_given_stale_cache_when_listed_again_then_cache_refreshed(self):
+        # arrange: cache corrupted behind the tool's back
+        self._register()
+        self._list()
+        cache.versions_path("testprog").write_text("corrupt\n", encoding="utf-8")
+        # act
+        self._list()
+        # assert: the successful run overwrote the corrupt file
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+
+    def test_given_cached_stream_when_source_dies_then_plain_list_fails_cache_survives(self):
+        # arrange: cached from a live run, then the config points at a 404
+        self._register()
+        self._list()
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        )
+        # act: plain list fails against the dead source
+        with self.assertRaises(SsvdError):
+            self._list()
+        # assert: cache untouched, and --cached still serves it
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+        code = self._list_cached()
+        self.assertEqual(code, 0)
+        self.assertIn("1. b2", self.console.stdout.getvalue())
+
+    def test_given_cached_stream_when_listed_cached_then_age_line_and_rows(self):
+        # arrange
+        self._register()
+        self._list()
+        self.console.stdout.truncate(0)
+        self.console.stdout.seek(0)
+        # act
+        code = self._list_cached()
+        # assert: no versions step ran; age line first, then the usual rows
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "cached a few seconds ago\n1. b2\n2. b1\n",
+        )
+
+    def test_given_dead_source_when_listed_cached_then_served_without_network(self):
+        # arrange: config points at a 404; cache seeded directly (no live run)
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        )
+        cache.save_versions(
+            "testprog",
+            [
+                Pair(version="b1", url="https://example.com/b1"),
+                Pair(version="b2", url="https://example.com/b2"),
+            ],
+        )
+        # act
+        code = self._list_cached()
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "cached a few seconds ago\n1. b2\n2. b1\n",
+        )
+
+    def test_given_version_in_dest_when_listed_cached_then_checkmark(self):
+        # arrange
+        self._register()
+        self._list()
+        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        # act
+        self._list_cached()
+        # assert: ✓ is a local dest check, works identically from cache
+        self.assertIn("2. b1  ✓", self.console.stdout.getvalue())
+
+    def test_given_no_cache_when_listed_cached_then_error_with_advice(self):
+        # arrange
+        self._register()
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._list_cached()
+        message = str(ctx.exception)
+        self.assertIn("no cached versions for testprog", message)
+        self.assertIn("run ssvd list testprog first", message)
+
+    def test_given_malformed_cache_when_listed_cached_then_error(self):
+        # arrange
+        self._register()
+        cache.save_versions("testprog", [Pair(version="b1", url="u")])
+        cache.versions_path("testprog").write_text("{not jsonl\n", encoding="utf-8")
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._list_cached()
+
+    def test_given_unregistered_program_when_listed_cached_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._list_cached(program="ghost")
+        self.assertIn("not registered", str(ctx.exception))
+
+    def test_given_no_program_when_listed_cached_then_flag_ignored_dest_based(self):
+        # arrange
+        self._register()
+        # act
+        code = self._list_cached(program=None)
+        # assert: dest-based one-liners, no age line, cache not involved
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "1. testprog  0  -\n")
+
+    def test_given_cache_write_failure_when_listed_then_warning_and_rows_printed(self):
+        # arrange
+        self._register()
+        original = cache.save_versions
+
+        def boom(program, pairs):
+            raise OSError("disk full")
+
+        cache.save_versions = boom
+        try:
+            # act
+            code = self._list()
+        finally:
+            cache.save_versions = original
+        # assert: the listing succeeded; only the cache write warned
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
+        self.assertIn(
+            "warning: could not cache versions for 'testprog'",
+            self.console.stderr.getvalue(),
+        )
+
     # --- page size / cli integration ------------------------------------------
 
     def test_given_negative_page_size_when_run_through_cli_then_exit_2(self):
@@ -394,6 +554,19 @@ class ListTests(unittest.TestCase):
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
+
+    def test_given_list_cached_argv_when_run_through_cli_then_exit_0(self):
+        # arrange
+        self._register()
+        self._list()
+        self.console.stdout.truncate(0)
+        self.console.stdout.seek(0)
+        from ssvd import cli
+        # act
+        code = cli.main(["list", "--cached", "testprog"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertTrue(self.console.stdout.getvalue().startswith("cached "))
 
 
 class FetchCommandTests(unittest.TestCase):
