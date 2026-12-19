@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's mission, scope, tech stack, directory layout, and relationship to ssvs
 - Entry points: ssvd-spec.md (authoritative spec, v1.1); ~/ssvs (reference implementation)
-- State: skeleton in place — package, launcher, CLI stubs, path helpers, test scaffolding; spec v1.1 defines everything
+- State: full CLI surface implemented — register/unregister/list/fetch/current/check with the digest cache; spec defines everything
 
 ## Mission
 - ssvd (Simple Software Version Downloader): a lightweight, dependency-free CLI.
