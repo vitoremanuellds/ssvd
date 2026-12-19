@@ -60,6 +60,7 @@
 - One process: CLI concatenates before + fetch glue + after into one temp script in the `use` interpreter and runs it once — variables stay in scope; no env-diff enumeration.
 - Flow: `before` (vars feed url templating) → each `url` fetched (GET, follow redirects, 60s timeout; env passes through untouched — the user's script handles auth like `GITHUB_TOKEN`) → `after`.
 - `{VAR}` resolution by direct name lookup in the script (bash `${!name}`, python `globals()`, js `eval`), fallback `variables` map, then built-ins (`{program}`, `{dest}`); before-vars win on conflict; unresolved → error.
+- `SSVD_VARIABLES` is assembled from the config's root `variables` map (the schema-legal home); step-level `variables` entries, if present, override on merge.
 - Fetch bodies: files `RESULT_FILE_1..N` in the work dir + `RESULT_COUNT`; `RESULT`/`RESULT_FILE` = first body, set only when ≤100 KiB (else unset + stderr warning). stdin is never used for bodies.
 - Output: normalized pairs on stdout, one JSON object per line — `version` + `url` required; `tags`, `sha256` (bare hex), `date` optional; extra fields ignored.
 - Dedup: pairs form one stream in url order; same `version` → first occurrence wins, later duplicates dropped with a per-pair stderr warning; differing fields on dropped duplicates ignored.

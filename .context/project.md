@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's mission, scope, tech stack, directory layout, and relationship to ssvs
 - Entry points: ssvd-spec.md (authoritative spec, v1.1); ~/ssvs (reference implementation)
-- State: full CLI surface implemented — register/unregister/list/fetch/current/check with the digest cache; spec defines everything
+- State: full CLI surface implemented — register/unregister/list/fetch/current/check with the digest cache; first target shipped as `examples/llama.cpp.json` + README
 
 ## Mission
 - ssvd (Simple Software Version Downloader): a lightweight, dependency-free CLI.
@@ -12,7 +12,7 @@
 
 ## Scope (v1)
 - In: JSON config registry; versions step (fetch + optional transform); download, verify, hooks, atomic finalize; CLI commands register/unregister/list/fetch/current/check.
-- First target: ggml-org/llama.cpp GitHub releases (tags like `b5123`, digest-backed zip assets).
+- First target: ggml-org/llama.cpp GitHub releases — shipped as `examples/llama.cpp.json` (tar.gz assets; platform via the `variables.asset` knob).
 - Out: building from source; model weights (`.gguf`); parallel/resumable downloads and queues; Windows beyond bash via Git-Bash/WSL.
 
 ## Tech stack
