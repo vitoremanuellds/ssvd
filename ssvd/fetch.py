@@ -20,11 +20,11 @@ from . import cache
 from .console import Console
 from .errors import SsvdError
 from .pager import paginate, resolve_page_size
-from .pairs import Pair, sort_versions
+from .pairs import Pair, render_pair, safe_version, sort_versions
 from .paths import home, parts_dir, tmp_root
+from .utils import CHUNK_SIZE, best_effort, failed_detail
 from .versions import run_versions_step
 
-_CHUNK = 64 * 1024
 _TIMEOUT = 60
 _USER_AGENT = "ssvd"
 
@@ -83,7 +83,7 @@ def _select(
             raise SsvdError(f"version '{name}' already fetched; use --force")
         selected = [p for p in pairs if p.version == name]
     for pair in selected:
-        _check_safe(pair.version)
+        safe_version(pair.version)
     return selected
 
 
@@ -103,36 +103,20 @@ def _resolve_name(pairs: list[Pair], version: str) -> str:
 def _pick(console: Console, program: str, pairs: list[Pair]) -> Pair:
     """No version arg: TTY picker, or print the list and fail (ssvs contract)."""
     if not console.is_tty():
-        paginate(console, pairs, _render, page_size=0)
+        paginate(console, pairs, render_pair, page_size=0)
         raise SsvdError(
             f"pass version for '{program}' (interactive picker needs a terminal)"
         )
     picked = paginate(
         console,
         pairs,
-        _render,
+        render_pair,
         page_size=resolve_page_size(console, None),
         allow_select=True,
     )
     if picked is None:
         raise SsvdError("cancelled")
     return picked
-
-
-def _render(pair: Pair) -> str:
-    """Picker line: version, date, tags (the list rendering, minus ✓)."""
-    parts = [pair.version]
-    if pair.date:
-        parts.append(pair.date)
-    if pair.tags:
-        parts.append(",".join(pair.tags))
-    return "  ".join(parts)
-
-
-def _check_safe(version: str) -> None:
-    """A version must be one safe path component — pair streams come from the network."""
-    if not version or version in (".", "..") or "/" in version or "\\" in version:
-        raise SsvdError(f"unsafe version '{version}'")
 
 
 # --------------------------------------------------------------------------
@@ -148,7 +132,7 @@ def _fetch_one(console: Console, config: dict, program: str, pair: Pair, dest: P
     dest dir (the --force case) is left untouched.
     """
     version = pair.version
-    _check_safe(version)
+    safe_version(version)
     target = dest / version
     pre_existed = target.is_dir()
     part = parts_dir(dest) / f"{version}.part"
@@ -185,12 +169,11 @@ def _record_digest(console: Console, program: str, pair: Pair, archive_name: str
         "archive": archive_name,
         "url": pair.url,
     }
-    try:
-        cache.save_digest(program, pair.version, record)
-    except OSError as err:
-        console.error(
-            f"warning: could not record digest for '{program}/{pair.version}': {err}"
-        )
+    best_effort(
+        console,
+        f"could not record digest for '{program}/{pair.version}'",
+        lambda: cache.save_digest(program, pair.version, record),
+    )
 
 
 def _run_hooks(
@@ -239,12 +222,7 @@ def _run_hooks(
             cwd=str(tmp),
         )
         if proc.returncode != 0:
-            detail = (
-                proc.stderr.strip()
-                or proc.stdout.strip()
-                or f"exit code {proc.returncode}"
-            )
-            raise SsvdError(f"{phase} hook failed: {detail}")
+            raise SsvdError(f"{phase} hook failed: {failed_detail(proc)}")
 
 
 def _finalize(tmp: Path, target: Path, dest: Path, pre_existed: bool) -> None:
@@ -298,7 +276,7 @@ def _download(url: str, part: Path, sha256: str | None, version: str) -> None:
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
             with part.open("wb") as out:
-                while chunk := response.read(_CHUNK):
+                while chunk := response.read(CHUNK_SIZE):
                     digest.update(chunk)
                     out.write(chunk)
     except urllib.error.HTTPError as err:

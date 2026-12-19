@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from .errors import SsvdError
+from .utils import failed_detail
 
 #: ``use`` value -> (executable, script filename in the work dir).
 _INTERPRETERS = {
@@ -37,10 +38,5 @@ def run_script(use: str, script: str, env_extra: dict[str, str]) -> str:
             cwd=workdir,
         )
         if proc.returncode != 0:
-            detail = (
-                proc.stderr.strip()
-                or proc.stdout.strip()
-                or f"exit code {proc.returncode}"
-            )
-            raise SsvdError(f"versions step failed ({use}): {detail}")
+            raise SsvdError(f"versions step failed ({use}): {failed_detail(proc)}")
         return proc.stdout

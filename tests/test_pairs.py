@@ -1,9 +1,9 @@
-"""Tests for ssvd.pairs — normalized JSONL parsing."""
+"""Tests for ssvd.pairs — JSONL parsing and the domain helpers."""
 
 import unittest
 
 from ssvd.errors import SsvdError
-from ssvd.pairs import Pair, parse_pairs
+from ssvd.pairs import Pair, parse_pairs, render_pair, safe_version
 
 SPEC_LINE = (
     '{"version": "b5123", "url": "https://...zip", "tags": ["cuda"], '
@@ -87,6 +87,77 @@ class ParsePairsTests(unittest.TestCase):
         # arrange / act / assert
         with self.assertRaises(SsvdError):
             parse_pairs('[{"version": "1", "url": "u"}]')
+
+
+class SafeVersionTests(unittest.TestCase):
+    def test_given_safe_name_when_checked_then_returned_unchanged(self):
+        # arrange / act
+        result = safe_version("b5123")
+        # assert
+        self.assertEqual(result, "b5123")
+
+    def test_given_empty_version_when_checked_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError):
+            safe_version("")
+
+    def test_given_dot_version_when_checked_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError):
+            safe_version(".")
+
+    def test_given_dotdot_version_when_checked_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError):
+            safe_version("..")
+
+    def test_given_slash_in_version_when_checked_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError):
+            safe_version("a/b")
+
+    def test_given_backslash_in_version_when_checked_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError):
+            safe_version("a\\b")
+
+
+class RenderPairTests(unittest.TestCase):
+    def test_given_version_only_when_rendered_then_version_alone(self):
+        # arrange / act
+        line = render_pair(Pair(version="b1", url="u"))
+        # assert
+        self.assertEqual(line, "b1")
+
+    def test_given_date_when_rendered_then_two_space_appended(self):
+        # arrange / act
+        line = render_pair(Pair(version="b1", url="u", date="2025-06-03"))
+        # assert
+        self.assertEqual(line, "b1  2025-06-03")
+
+    def test_given_tags_when_rendered_then_comma_joined(self):
+        # arrange / act
+        line = render_pair(Pair(version="b1", url="u", tags=["cuda", "rocm"]))
+        # assert
+        self.assertEqual(line, "b1  cuda,rocm")
+
+    def test_given_date_and_tags_when_rendered_then_both_appended(self):
+        # arrange / act
+        pair = Pair(version="b1", url="u", tags=["cuda"], date="2025-06-03")
+        # assert
+        self.assertEqual(render_pair(pair), "b1  2025-06-03  cuda")
+
+    def test_given_checkmark_when_rendered_then_appended_last(self):
+        # arrange / act
+        pair = Pair(version="b1", url="u", tags=["cuda"], date="2025-06-03")
+        # assert
+        self.assertEqual(render_pair(pair, checkmark=True), "b1  2025-06-03  cuda  ✓")
+
+    def test_given_checkmark_false_when_rendered_then_no_mark(self):
+        # arrange / act
+        pair = Pair(version="b1", url="u")
+        # assert
+        self.assertEqual(render_pair(pair, checkmark=False), "b1")
 
 
 if __name__ == "__main__":

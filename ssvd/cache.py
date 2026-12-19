@@ -10,15 +10,15 @@ runs and served by ``list --cached`` without the network.
 """
 
 import json
-import os
 import shutil
-import tempfile
 import time
 from pathlib import Path
+from typing import TextIO
 
 from .errors import SsvdError
 from .pairs import Pair, parse_pairs
 from .paths import cache_root
+from .utils import atomic_write
 
 
 def program_dir(program: str) -> Path:
@@ -34,24 +34,15 @@ def digest_path(program: str, version: str) -> Path:
 def save_digest(program: str, version: str, record: dict) -> Path:
     """Store ``record`` atomically at the version's digest path.
 
-    ``cache/<program>/`` is created as needed; temp file in the directory +
-    ``os.replace`` (the registry storage pattern). Returns the stored path.
+    Storage goes through :func:`ssvd.utils.atomic_write` (``cache/<program>/``
+    created as needed). Returns the stored path.
     """
-    directory = program_dir(program)
-    directory.mkdir(parents=True, exist_ok=True)
-    target = digest_path(program, version)
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(record, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-    return target
+
+    def write(handle: TextIO) -> None:
+        json.dump(record, handle, indent=2)
+        handle.write("\n")
+
+    return atomic_write(program_dir(program), f"{version}.json", write)
 
 
 def load_digest(program: str, version: str) -> dict | None:
@@ -78,25 +69,15 @@ def versions_path(program: str) -> Path:
 def save_versions(program: str, pairs: list[Pair]) -> Path:
     """Store the pair stream atomically as strict JSONL.
 
-    ``cache/<program>/`` is created as needed; temp file in the directory +
-    ``os.replace`` (the same pattern as :func:`save_digest`). Returns the
-    stored path.
+    Storage goes through :func:`ssvd.utils.atomic_write` (the same pattern as
+    :func:`save_digest`). Returns the stored path.
     """
-    directory = program_dir(program)
-    directory.mkdir(parents=True, exist_ok=True)
-    target = versions_path(program)
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".jsonl")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            for pair in pairs:
-                handle.write(json.dumps(_pair_fields(pair)) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-    return target
+
+    def write(handle: TextIO) -> None:
+        for pair in pairs:
+            handle.write(json.dumps(_pair_fields(pair)) + "\n")
+
+    return atomic_write(program_dir(program), "versions.jsonl", write)
 
 
 def load_versions(program: str) -> list[Pair]:

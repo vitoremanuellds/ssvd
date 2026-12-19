@@ -15,7 +15,7 @@ from .console import Console
 from .errors import SsvdError
 from .fetch import fetch_program
 from .pager import paginate, resolve_page_size
-from .pairs import Pair, natural_key, sort_versions
+from .pairs import Pair, natural_key, render_pair, sort_versions
 from .paths import expand, program_dest
 from .registry import (
     list_programs,
@@ -24,6 +24,7 @@ from .registry import (
     save_config,
     validate_config,
 )
+from .utils import best_effort
 from .versions import run_versions_step
 
 
@@ -56,10 +57,11 @@ def register(console: Console, args: Namespace) -> int:
 
 def _seed_cache(console: Console, program: str, pairs: list[Pair]) -> None:
     """Best-effort versions-cache write; failure warns, never fails the run."""
-    try:
-        cache.save_versions(program, pairs)
-    except OSError as err:
-        console.error(f"warning: could not cache versions for '{program}': {err}")
+    best_effort(
+        console,
+        f"could not cache versions for '{program}'",
+        lambda: cache.save_versions(program, pairs),
+    )
 
 
 def _read_config(path_str: str) -> dict:
@@ -99,7 +101,7 @@ def _list_one(console: Console, program: str, page_size: int | None) -> int:
     paginate(
         console,
         pairs,
-        _render_pair(dest),
+        lambda p: render_pair(p, checkmark=(dest / p.version).is_dir()),
         page_size=resolve_page_size(console, page_size),
     )
     return 0
@@ -114,7 +116,7 @@ def _list_cached(console: Console, program: str, page_size: int | None) -> int:
     paginate(
         console,
         pairs,
-        _render_pair(dest),
+        lambda p: render_pair(p, checkmark=(dest / p.version).is_dir()),
         page_size=resolve_page_size(console, page_size),
     )
     return 0
@@ -150,22 +152,6 @@ def _version_dirs(dest: Path) -> list[str]:
         for entry in dest.iterdir()
         if entry.is_dir() and not entry.name.startswith(".")
     ]
-
-
-def _render_pair(dest: Path):
-    """Line renderer: version, date, tags, and ✓ when in dest."""
-
-    def render(pair: Pair) -> str:
-        parts = [pair.version]
-        if pair.date:
-            parts.append(pair.date)
-        if pair.tags:
-            parts.append(",".join(pair.tags))
-        if (dest / pair.version).is_dir():
-            parts.append("✓")
-        return "  ".join(parts)
-
-    return render
 
 
 def fetch(console: Console, args: Namespace) -> int:

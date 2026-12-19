@@ -6,13 +6,13 @@ program under ``$SSVD_HOME/configs/<program>.json`` atomically (temp file +
 """
 
 import json
-import os
 import re
-import tempfile
 from pathlib import Path
+from typing import TextIO
 
 from .errors import SsvdError
 from .paths import configs_dir
+from .utils import atomic_write
 
 #: Program name: word chars, dot, dash; no path separators possible.
 _PROGRAM_RE = re.compile(r"^[\w.-]+$")
@@ -104,26 +104,18 @@ def _validate_string_list(value: object, label: str) -> None:
 def save_config(config: dict) -> Path:
     """Validate and store atomically at ``configs/<program>.json``.
 
-    Temp file in the configs dir + ``os.replace``; ``configs/`` is created as
-    needed. Returns the stored path.
+    Storage goes through :func:`ssvd.utils.atomic_write` (temp file in the
+    configs dir + ``os.replace``; ``configs/`` created as needed). Returns
+    the stored path.
     """
     validate_config(config)
     program = config["program"]
-    directory = configs_dir()
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"{program}.json"
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(config, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-    return target
+
+    def write(handle: TextIO) -> None:
+        json.dump(config, handle, indent=2)
+        handle.write("\n")
+
+    return atomic_write(configs_dir(), f"{program}.json", write)
 
 
 def load_config(program: str) -> dict:

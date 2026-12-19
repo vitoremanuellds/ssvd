@@ -80,3 +80,30 @@ def sort_versions(pairs: list[Pair]) -> list[Pair]:
         key=lambda pair: (natural_key(pair.version), pair.version),
         reverse=True,
     )
+
+
+def safe_version(version: str) -> str:
+    """A version must be one safe path component — pair streams come from the
+    network and CLI arguments become path segments too.
+
+    Non-empty, not ``.``/``..``, no ``/`` or ``\\``; otherwise
+    :class:`SsvdError`. Returns ``version`` so call sites can chain.
+    """
+    if not version or version in (".", "..") or "/" in version or "\\" in version:
+        raise SsvdError(f"unsafe version '{version}'")
+    return version
+
+
+def render_pair(pair: Pair, checkmark: bool = False) -> str:
+    """One display line: version, date, tags — two-space joined, empty extras
+    omitted. ``✓`` appended when ``checkmark``; what it means (e.g. present
+    in dest) is the caller's decision.
+    """
+    parts = [pair.version]
+    if pair.date:
+        parts.append(pair.date)
+    if pair.tags:
+        parts.append(",".join(pair.tags))
+    if checkmark:
+        parts.append("✓")
+    return "  ".join(parts)
