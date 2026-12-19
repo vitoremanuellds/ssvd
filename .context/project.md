@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's mission, scope, tech stack, directory layout, and relationship to ssvs
 - Entry points: ssvd-spec.md (authoritative spec, v1.1); ~/ssvs (reference implementation)
-- State: full CLI surface implemented — register/unregister/list/fetch/current/check with the digest cache; first target shipped as `examples/llama.cpp.json` + README
+- State: full CLI surface implemented — register/unregister/list/fetch/current/check, digest cache backing `check`, versions cache backing `list --cached`; first target shipped as `examples/llama.cpp.json` + README
 
 ## Mission
 - ssvd (Simple Software Version Downloader): a lightweight, dependency-free CLI.
