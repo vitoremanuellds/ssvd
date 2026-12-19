@@ -191,6 +191,16 @@ class VersionsStepTests(unittest.TestCase):
         # act / assert
         self.assertEqual([p.version for p in self._run(config)], ["b1", "b2"])
 
+    def test_given_root_variables_when_run_then_url_template_resolved(self):
+        # arrange: root-level 'variables' — the schema-legal placement
+        config = {
+            "program": "testprog",
+            "versions": {"use": "bash", "url": [f"{self.base}/{{REPO}}/releases"]},
+            "variables": {"REPO": "ggml-org/llama.cpp"},
+        }
+        # act / assert
+        self.assertEqual([p.version for p in self._run(config)], ["b1", "b2"])
+
     def test_given_multi_url_when_run_then_result_file_numbering_separated(self):
         # arrange: after writes a marker per RESULT_FILE_i
         after = [

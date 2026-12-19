@@ -45,7 +45,9 @@ def run_versions_step(config: dict, console: Console) -> list[Pair]:
 
     env_extra = {
         "SSVD_URLS": "\n".join(urls),
-        "SSVD_VARIABLES": json.dumps(step.get("variables") or {}),
+        "SSVD_VARIABLES": json.dumps(
+            {**(config.get("variables") or {}), **(step.get("variables") or {})}
+        ),
         "SSVD_PROGRAM": program,
         "SSVD_DEST": str(program_dest(program)),
     }
