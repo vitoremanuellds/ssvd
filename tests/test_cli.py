@@ -54,19 +54,16 @@ class CliTests(unittest.TestCase):
                 args = parser.parse_args(argv)
                 self.assertEqual(args.command, name)
 
-    def test_given_stub_command_when_run_then_exit_1_with_not_implemented(self):
-        # arrange: register, list, and fetch have real handlers; the rest are stubs
-        stub_commands = {
-            n: a
-            for n, a in COMMANDS.items()
-            if n not in ("register", "list", "fetch")
-        }
+    def test_given_unregistered_program_when_run_then_exit_1_not_registered(self):
+        # arrange: every command has a real handler; an unregistered program
+        # is the shared refusal for the program-scoped ones
         # act / assert
-        for name, argv in stub_commands.items():
+        for name in ("unregister", "current", "check"):
             with self.subTest(command=name):
-                code, _, err = self._run(argv)
+                code, out, err = self._run(COMMANDS[name])
                 self.assertEqual(code, 1)
-                self.assertEqual(err, f"ssvd: {name} not implemented\n")
+                self.assertEqual(out, "")
+                self.assertEqual(err, "ssvd: program 'prog' is not registered\n")
 
     def test_given_register_without_program_when_parsed_then_program_is_none(self):
         # arrange
@@ -123,10 +120,11 @@ class CliTests(unittest.TestCase):
         for name in COMMANDS:
             self.assertIn(name, out.getvalue())
 
-    def test_given_stub_run_when_home_redirected_then_nothing_created(self):
+    def test_given_unregistered_program_when_current_then_exit_1_nothing_created(self):
         # arrange / act
-        self._run(["current", "llama.cpp"])
+        code, _, _ = self._run(["current", "llama.cpp"])
         # assert
+        self.assertEqual(code, 1)
         self.assertEqual(list(Path(self.tmp).iterdir()), [])
 
     def test_given_other_cwd_when_launcher_run_then_cli_executes(self):

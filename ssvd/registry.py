@@ -140,6 +140,15 @@ def load_config(program: str) -> dict:
     return config
 
 
+def remove_config(program: str) -> Path:
+    """Delete ``configs/<program>.json``; missing → :class:`SsvdError`."""
+    path = configs_dir() / f"{program}.json"
+    if not path.is_file():
+        raise SsvdError(f"program '{program}' is not registered")
+    path.unlink()
+    return path
+
+
 def list_programs() -> list[str]:
     """Sorted registered program names, derived from config filenames."""
     directory = configs_dir()

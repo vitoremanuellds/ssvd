@@ -2,7 +2,8 @@
 
 One program at a time: resolve the version(s), stream each download into
 ``<dest>/.parts``, verify sha256 while writing, then finalize atomically into
-``<dest>/<version>``. ``dest/<version>`` appears only when complete.
+``<dest>/<version>``. ``dest/<version>`` appears only when complete. Verified
+digests are recorded in the per-version cache (``ssvd.cache``) for ``check``.
 """
 
 import errno
@@ -15,6 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import cache
 from .console import Console
 from .errors import SsvdError
 from .pager import paginate, resolve_page_size
@@ -166,6 +168,29 @@ def _fetch_one(console: Console, config: dict, program: str, pair: Pair, dest: P
         if not pre_existed:
             shutil.rmtree(target, ignore_errors=True)
         raise
+    if pair.sha256 is not None:
+        _record_digest(console, program, pair, part.name)
+
+
+def _record_digest(console: Console, program: str, pair: Pair, archive_name: str) -> None:
+    """Record the verified digest so ``check`` can re-verify the stored archive.
+
+    Best-effort: a cache-write failure warns on stderr but does not fail the
+    fetch — ``dest/<version>`` is already finalized, and rolling it back over
+    housekeeping metadata would be worse.
+    """
+    record = {
+        "version": pair.version,
+        "sha256": pair.sha256,
+        "archive": archive_name,
+        "url": pair.url,
+    }
+    try:
+        cache.save_digest(program, pair.version, record)
+    except OSError as err:
+        console.error(
+            f"warning: could not record digest for '{program}/{pair.version}': {err}"
+        )
 
 
 def _run_hooks(

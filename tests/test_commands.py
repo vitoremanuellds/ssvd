@@ -11,7 +11,7 @@ from argparse import Namespace
 from io import StringIO
 from pathlib import Path
 
-from ssvd import commands, registry
+from ssvd import cache, commands, registry
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 
@@ -489,6 +489,212 @@ class FetchCommandTests(unittest.TestCase):
         # assert
         self.assertEqual(code, 0)
         self.assertIn("testprog  1  b1", self.console.stdout.getvalue())
+
+
+class UnregisterTests(unittest.TestCase):
+    def setUp(self):
+        self._prev = os.environ.get("SSVD_HOME")
+        self.tmp = tempfile.mkdtemp(prefix="ssvd-unreg-")
+        os.environ["SSVD_HOME"] = self.tmp
+        self.console = Console(
+            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
+        )
+
+    def tearDown(self):
+        if self._prev is None:
+            os.environ.pop("SSVD_HOME", None)
+        else:
+            os.environ["SSVD_HOME"] = self._prev
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _register(self, program: str = "testprog", **top) -> dict:
+        config = {"program": program, "versions": {"url": ["https://x/y"]}, **top}
+        registry.save_config(config)
+        return config
+
+    def _unregister(self, program: str = "testprog", purge: bool = False) -> int:
+        args = Namespace(program=program, purge=purge)
+        return commands.unregister(self.console, args)
+
+    def test_given_registered_program_when_unregistered_then_config_gone_and_reported(self):
+        # arrange
+        self._register()
+        # act
+        code = self._unregister()
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "unregistered testprog\n")
+        self.assertFalse((Path(self.tmp) / "configs" / "testprog.json").exists())
+        self.assertEqual(registry.list_programs(), [])
+
+    def test_given_registered_program_when_unregistered_then_dest_untouched(self):
+        # arrange
+        self._register()
+        dest = Path(self.tmp) / "programs" / "testprog"
+        (dest / "b1").mkdir(parents=True)
+        # act
+        self._unregister()
+        # assert: downloads are the user's — only --purge removes them
+        self.assertTrue((dest / "b1").is_dir())
+
+    def test_given_cached_digests_when_unregistered_then_program_cache_removed(self):
+        # arrange
+        self._register()
+        cache.save_digest(
+            "testprog",
+            "b1",
+            {"version": "b1", "sha256": "ab" * 32, "archive": "b1.part", "url": "u"},
+        )
+        # act
+        self._unregister()
+        # assert
+        self.assertFalse((Path(self.tmp) / "cache" / "testprog").exists())
+
+    def test_given_purge_when_dest_present_then_dest_deleted_and_reported(self):
+        # arrange
+        self._register()
+        dest = Path(self.tmp) / "programs" / "testprog"
+        (dest / "b1").mkdir(parents=True)
+        # act
+        code = self._unregister(purge=True)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(), f"unregistered testprog\npurged {dest}\n"
+        )
+        self.assertFalse(dest.exists())
+
+    def test_given_purge_when_dest_absent_then_no_error_and_only_config_reported(self):
+        # arrange
+        self._register()
+        # act
+        code = self._unregister(purge=True)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "unregistered testprog\n")
+
+    def test_given_custom_dest_when_purged_then_config_dest_deleted(self):
+        # arrange
+        custom = Path(self.tmp) / "mydest"
+        self._register(dest=str(custom))
+        (custom / "b1").mkdir(parents=True)
+        # act
+        self._unregister(purge=True)
+        # assert
+        self.assertFalse(custom.exists())
+
+    def test_given_unregistered_program_when_unregistered_then_error_and_nothing_printed(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._unregister(program="ghost")
+        self.assertIn("not registered", str(ctx.exception))
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    def test_given_unregister_argv_when_run_through_cli_then_exit_0(self):
+        # arrange
+        self._register()
+        from ssvd import cli
+        # act
+        code = cli.main(["unregister", "testprog"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(registry.list_programs(), [])
+
+
+class CurrentTests(unittest.TestCase):
+    def setUp(self):
+        self._prev = os.environ.get("SSVD_HOME")
+        self.tmp = tempfile.mkdtemp(prefix="ssvd-current-")
+        os.environ["SSVD_HOME"] = self.tmp
+        self.console = Console(
+            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
+        )
+
+    def tearDown(self):
+        if self._prev is None:
+            os.environ.pop("SSVD_HOME", None)
+        else:
+            os.environ["SSVD_HOME"] = self._prev
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _register(self, program: str = "testprog", **top) -> dict:
+        config = {"program": program, "versions": {"url": ["https://x/y"]}, **top}
+        registry.save_config(config)
+        return config
+
+    def _current(self, program: str = "testprog") -> int:
+        return commands.current(self.console, Namespace(program=program))
+
+    def test_given_version_dirs_when_current_then_newest_first_one_per_line(self):
+        # arrange
+        self._register()
+        dest = Path(self.tmp) / "programs" / "testprog"
+        for name in ("b1", "b2", "b10"):
+            (dest / name).mkdir(parents=True)
+        # act
+        code = self._current()
+        # assert: natural order — b10 > b2 > b1 (same ordering as list indexes)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "b10\nb2\nb1\n")
+
+    def test_given_dot_entries_when_current_then_skipped(self):
+        # arrange
+        self._register()
+        dest = Path(self.tmp) / "programs" / "testprog"
+        (dest / "b1").mkdir(parents=True)
+        (dest / ".parts").mkdir()
+        # act
+        self._current()
+        # assert
+        self.assertEqual(self.console.stdout.getvalue(), "b1\n")
+
+    def test_given_plain_files_when_current_then_dirs_only(self):
+        # arrange
+        self._register()
+        dest = Path(self.tmp) / "programs" / "testprog"
+        dest.mkdir(parents=True)
+        (dest / "notes.txt").write_text("x")
+        (dest / "b1").mkdir()
+        # act
+        self._current()
+        # assert
+        self.assertEqual(self.console.stdout.getvalue(), "b1\n")
+
+    def test_given_missing_dest_when_current_then_nothing_printed_exit_0(self):
+        # arrange: registered, but dest never created
+        self._register()
+        # act
+        code = self._current()
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    def test_given_custom_dest_when_current_then_config_dest_listed(self):
+        # arrange
+        custom = Path(self.tmp) / "mydest"
+        self._register(dest=str(custom))
+        (custom / "b2").mkdir(parents=True)
+        # act
+        self._current()
+        # assert
+        self.assertEqual(self.console.stdout.getvalue(), "b2\n")
+
+    def test_given_unregistered_program_when_current_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._current(program="ghost")
+        self.assertIn("not registered", str(ctx.exception))
+
+    def test_given_current_argv_when_run_through_cli_then_exit_0(self):
+        # arrange
+        self._register()
+        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        from ssvd import cli
+        # act
+        code = cli.main(["current", "testprog"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "b1\n")
 
 
 if __name__ == "__main__":

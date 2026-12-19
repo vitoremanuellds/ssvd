@@ -1,21 +1,29 @@
 """Command handlers — one small function per CLI command.
 
-``register``, ``list``, and ``fetch`` are implemented; the remaining handlers
-are v1 skeleton stubs that raise :class:`~ssvd.errors.SsvdError` (exit 1)
-until their feature tasks land.
+Each handler maps one subcommand (spec §5) onto the modules that own its
+work; ``cli.py`` parses and dispatches only.
 """
 
 import json
+import shutil
 from argparse import Namespace
 from pathlib import Path
 
+from . import cache
+from .check import check_version
 from .console import Console
 from .errors import SsvdError
 from .fetch import fetch_program
 from .pager import paginate, resolve_page_size
 from .pairs import Pair, natural_key, sort_versions
 from .paths import expand, program_dest
-from .registry import list_programs, load_config, save_config, validate_config
+from .registry import (
+    list_programs,
+    load_config,
+    remove_config,
+    save_config,
+    validate_config,
+)
 from .versions import run_versions_step
 
 
@@ -147,13 +155,43 @@ def fetch(console: Console, args: Namespace) -> int:
     )
 
 
-def _stub(name: str):
-    def handler(console: Console, args: Namespace) -> int:
-        raise SsvdError(f"{name} not implemented")
+def check(console: Console, args: Namespace) -> int:
+    """Re-verify a stored archive against the digest recorded at fetch time."""
+    config = load_config(args.program)
+    dest = _dest_for(config, args.program)
+    return check_version(console, args.program, args.version, dest)
 
-    return handler
+
+def unregister(console: Console, args: Namespace) -> int:
+    """Remove a program's config; ``--purge`` also deletes its dest.
+
+    The program's cache directory goes with it — ssvd-owned housekeeping
+    metadata, dead without the config. Never deletes silently: every removal
+    is reported; dest is untouched without ``--purge`` (downloads are the
+    user's).
+    """
+    config = load_config(args.program)  # loud refusal when unregistered
+    dest = _dest_for(config, args.program)
+    remove_config(args.program)
+    cache.remove_program(args.program)
+    console.write(f"unregistered {args.program}")
+    if args.purge and dest.is_dir():
+        shutil.rmtree(dest)
+        console.write(f"purged {dest}")
+    return 0
 
 
-unregister = _stub("unregister")
-current = _stub("current")
-check = _stub("check")
+def current(console: Console, args: Namespace) -> int:
+    """List the version dirs present in dest, newest-first, one per line.
+
+    Same natural ordering as ``list``/``fetch`` indexes; dot-prefixed entries
+    (``.parts``, swap-asides) never appear. Empty or missing dest → nothing.
+    """
+    config = load_config(args.program)
+    dest = _dest_for(config, args.program)
+    names = sorted(
+        _version_dirs(dest), key=lambda name: (natural_key(name), name), reverse=True
+    )
+    for name in names:
+        console.write(name)
+    return 0

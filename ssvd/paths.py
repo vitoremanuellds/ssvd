@@ -32,6 +32,11 @@ def tmp_root() -> Path:
     return home() / "tmp"
 
 
+def cache_root() -> Path:
+    """Root for cached fetch metadata: <home>/cache."""
+    return home() / "cache"
+
+
 def expand(path: str) -> Path:
     """Expand ``~`` in a config-supplied path."""
     return Path(path).expanduser()

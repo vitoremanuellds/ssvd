@@ -10,8 +10,9 @@ import threading
 import unittest
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
-from ssvd import fetch
+from ssvd import cache, fetch
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 from ssvd.paths import program_dest, tmp_root
@@ -439,6 +440,76 @@ class FetchTests(unittest.TestCase):
             self._fetch_with_hooks(after=["exit 3"])
         self.assertEqual((self.dest / "b1" / "sentinel.txt").read_text(), "old")
         self.assertEqual([p.name for p in self.dest.iterdir()], ["b1"])
+
+    # --- digest recording ------------------------------------------------------
+
+    def test_given_digest_pair_when_fetched_then_record_written(self):
+        # arrange: /pairs carries sha256 digests
+        # act
+        self._fetch("b1")
+        # assert
+        self.assertEqual(
+            cache.load_digest("prog", "b1"),
+            {
+                "version": "b1",
+                "sha256": SHA_B1,
+                "archive": "b1.part",
+                "url": f"{self.base}/b1",
+            },
+        )
+
+    def test_given_pair_without_digest_when_fetched_then_no_record_written(self):
+        # arrange
+        self._set_route(
+            "/pairs-nodigest",
+            _jsonl([{"version": "b1", "url": f"{self.base}/b1"}]),
+        )
+        # act
+        code = self._fetch("b1", stream="/pairs-nodigest")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertTrue((self.dest / "b1").is_dir())
+        self.assertIsNone(cache.load_digest("prog", "b1"))
+
+    def test_given_existing_record_when_refetched_with_force_then_record_overwritten(self):
+        # arrange
+        self._fetch("b1")
+        cache.save_digest(
+            "prog",
+            "b1",
+            {"version": "b1", "sha256": "0" * 64, "archive": "stale", "url": "stale"},
+        )
+        # act
+        self._fetch("b1", force=True)
+        # assert
+        record = cache.load_digest("prog", "b1")
+        self.assertEqual(record["sha256"], SHA_B1)
+        self.assertEqual(record["archive"], "b1.part")
+
+    def test_given_failed_fetch_when_digest_pair_then_no_record_written(self):
+        # arrange: pair claims the wrong digest
+        self._set_route(
+            "/pairs-badsha2",
+            _jsonl(
+                [{"version": "b1", "url": f"{self.base}/b1", "sha256": "0" * 64}]
+            ),
+        )
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._fetch("b1", stream="/pairs-badsha2")
+        self.assertIsNone(cache.load_digest("prog", "b1"))
+
+    def test_given_cache_write_failure_when_fetched_then_fetch_succeeds_with_warning(self):
+        # arrange
+        # act
+        with mock.patch.object(
+            cache, "save_digest", side_effect=OSError("disk full")
+        ):
+            code = self._fetch("b1")
+        # assert: dest finalized, warning on stderr, fetch not failed
+        self.assertEqual(code, 0)
+        self.assertTrue((self.dest / "b1").is_dir())
+        self.assertIn("warning: could not record digest", self.console.stderr.getvalue())
 
 
 if __name__ == "__main__":
