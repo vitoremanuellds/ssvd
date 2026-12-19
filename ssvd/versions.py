@@ -7,6 +7,7 @@ from .errors import SsvdError
 from .glue import assemble
 from .pairs import Pair, parse_pairs
 from .paths import program_dest
+from .registry import validate_versions_step
 from .scripts import run_script
 
 
@@ -25,23 +26,11 @@ def run_versions_step(config: dict, console: Console) -> list[Pair]:
     if not isinstance(step, dict):
         raise SsvdError(f"no 'versions' step in config for '{program}'")
 
+    validate_versions_step(step)
     use = step.get("use", "bash")
     before = step.get("before") or []
     after = step.get("after")
     urls = step.get("url", [])
-
-    if isinstance(urls, str):
-        raise SsvdError("'versions.url' must be a list of urls, not a string")
-    if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
-        raise SsvdError("'versions.url' must be a list of strings")
-    if not isinstance(before, list) or not all(isinstance(b, str) for b in before):
-        raise SsvdError("'versions.before' must be a list of strings")
-    if after is not None and (
-        not isinstance(after, list) or not all(isinstance(a, str) for a in after)
-    ):
-        raise SsvdError("'versions.after' must be a list of strings")
-    if not urls and not after:
-        raise SsvdError("versions step needs 'url', 'after', or both")
 
     env_extra = {
         "SSVD_URLS": "\n".join(urls),

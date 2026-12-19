@@ -64,6 +64,19 @@ def _validate_program(program: object) -> None:
 
 def _validate_versions(versions: dict) -> None:
     _reject_unknown(versions, _VERSIONS_KEYS, "versions")
+    validate_versions_step(versions)
+
+
+def validate_versions_step(versions: dict) -> None:
+    """Content checks for one ``versions`` step — the single implementation
+    shared by registration-time validation (:func:`_validate_versions`) and
+    the versions-step run (:func:`ssvd.versions.run_versions_step`), so the
+    two cannot drift.
+
+    Unknown-key rejection is deliberately *not* included: that is
+    registration-time schema enforcement, while a run tolerates extra keys
+    (e.g. step-level ``variables``).
+    """
     use = versions.get("use", "bash")
     if use not in USE_VALUES:
         raise SsvdError(
