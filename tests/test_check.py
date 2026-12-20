@@ -1,38 +1,24 @@
 """Tests for ssvd.check — digest re-verification of stored archives."""
 
 import hashlib
-import os
-import shutil
-import tempfile
 import unittest
-from io import StringIO
 from pathlib import Path
 
 from ssvd import cache, check
-from ssvd.console import Console
 from ssvd.errors import SsvdError
+from tests.harness import HomeRedirectTests
 
 PAYLOAD = b"payload-bytes" * 32
 SHA = hashlib.sha256(PAYLOAD).hexdigest()
 
 
-class CheckTests(unittest.TestCase):
+class CheckTests(HomeRedirectTests):
+    PREFIX = "ssvd-check-test-"
+
     def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.home = Path(tempfile.mkdtemp(prefix="ssvd-check-test-"))
-        os.environ["SSVD_HOME"] = str(self.home)
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
+        super().setUp()
         self.dest = self.home / "programs" / "prog"
         self._store("b1", PAYLOAD)
-
-    def tearDown(self):
-        shutil.rmtree(self.home, ignore_errors=True)
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
 
     def _store(self, version: str, payload: bytes) -> Path:
         """A finalized version dir holding its archive, plus the digest record."""

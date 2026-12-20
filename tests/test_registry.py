@@ -1,14 +1,11 @@
 """Tests for ssvd.registry — schema validation and atomic storage."""
 
-import os
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 
 from ssvd import registry
 from ssvd.errors import SsvdError
 from ssvd.registry import validate_config
+from tests.harness import HomeRedirectTests
 
 
 def _valid_config(**overrides) -> dict:
@@ -181,18 +178,8 @@ class ValidateConfigTests(unittest.TestCase):
             validate_config(["not", "an", "object"])
 
 
-class StorageTests(unittest.TestCase):
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-registry-")
-        os.environ["SSVD_HOME"] = self.tmp
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
+class StorageTests(HomeRedirectTests):
+    PREFIX = "ssvd-registry-"
 
     def test_given_config_when_saved_then_load_round_trips(self):
         # arrange
@@ -201,7 +188,7 @@ class StorageTests(unittest.TestCase):
         path = registry.save_config(config)
         loaded = registry.load_config("llama.cpp")
         # assert
-        self.assertEqual(path, Path(self.tmp) / "configs" / "llama.cpp.json")
+        self.assertEqual(path, self.home / "configs" / "llama.cpp.json")
         self.assertEqual(loaded, config)
 
     def test_given_fresh_home_when_saved_then_configs_dir_created(self):
@@ -210,7 +197,7 @@ class StorageTests(unittest.TestCase):
         # act
         registry.save_config(config)
         # assert
-        self.assertTrue((Path(self.tmp) / "configs").is_dir())
+        self.assertTrue((self.home / "configs").is_dir())
 
     def test_given_existing_config_when_saved_again_then_replaced(self):
         # arrange
@@ -227,7 +214,7 @@ class StorageTests(unittest.TestCase):
         # act
         registry.save_config(config)
         # assert
-        names = sorted(p.name for p in (Path(self.tmp) / "configs").iterdir())
+        names = sorted(p.name for p in (self.home / "configs").iterdir())
         self.assertEqual(names, ["llama.cpp.json"])
 
     def test_given_invalid_config_when_saved_then_error_and_nothing_written(self):
@@ -236,7 +223,7 @@ class StorageTests(unittest.TestCase):
         # act / assert
         with self.assertRaises(SsvdError):
             registry.save_config(config)
-        self.assertFalse((Path(self.tmp) / "configs" / "bad name.json").exists())
+        self.assertFalse((self.home / "configs" / "bad name.json").exists())
 
     def test_given_unregistered_program_when_loaded_then_error(self):
         # arrange / act / assert
@@ -246,7 +233,7 @@ class StorageTests(unittest.TestCase):
 
     def test_given_malformed_json_when_loaded_then_error(self):
         # arrange
-        configs = Path(self.tmp) / "configs"
+        configs = self.home / "configs"
         configs.mkdir(parents=True)
         (configs / "broken.json").write_text("{not json")
         # act / assert
@@ -255,7 +242,7 @@ class StorageTests(unittest.TestCase):
 
     def test_given_json_array_config_when_loaded_then_error(self):
         # arrange
-        configs = Path(self.tmp) / "configs"
+        configs = self.home / "configs"
         configs.mkdir(parents=True)
         (configs / "arr.json").write_text("[]")
         # act / assert
@@ -279,7 +266,7 @@ class StorageTests(unittest.TestCase):
 
     def test_given_non_json_files_in_configs_when_listed_then_ignored(self):
         # arrange
-        configs = Path(self.tmp) / "configs"
+        configs = self.home / "configs"
         configs.mkdir(parents=True)
         (configs / "notes.txt").write_text("ignore me")
         registry.save_config(_valid_config(program="real"))

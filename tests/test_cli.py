@@ -3,14 +3,13 @@
 import contextlib
 import io
 import os
-import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
 from ssvd import cli
 from ssvd.console import Console
+from tests.harness import HomeRedirectTests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = REPO_ROOT / "bin" / "ssvd"
@@ -25,18 +24,8 @@ COMMANDS = {
 }
 
 
-class CliTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-cli-")
-        self._prev = os.environ.get("SSVD_HOME")
-        os.environ["SSVD_HOME"] = self.tmp
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
+class CliTests(HomeRedirectTests):
+    PREFIX = "ssvd-cli-"
 
     def _run(self, argv):
         """Run main() with fake streams; returns (exit, stdout, stderr)."""
@@ -125,17 +114,17 @@ class CliTests(unittest.TestCase):
         code, _, _ = self._run(["current", "llama.cpp"])
         # assert
         self.assertEqual(code, 1)
-        self.assertEqual(list(Path(self.tmp).iterdir()), [])
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_given_other_cwd_when_launcher_run_then_cli_executes(self):
         # arrange
-        env = {**os.environ, "SSVD_HOME": self.tmp}
+        env = {**os.environ, "SSVD_HOME": str(self.home)}
         # act
         proc = subprocess.run(
             [str(LAUNCHER), "fetch", "llama.cpp"],
             capture_output=True,
             text=True,
-            cwd=self.tmp,
+            cwd=str(self.home),
             env=env,
         )
         # assert: fetch is wired — an unregistered program fails loudly, exit 1

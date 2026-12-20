@@ -3,9 +3,6 @@
 import hashlib
 import http.server
 import json
-import os
-import shutil
-import tempfile
 import threading
 import unittest
 from io import StringIO
@@ -16,6 +13,7 @@ from ssvd import cache, fetch
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 from ssvd.paths import program_dest, tmp_root
+from tests.harness import HomeRedirectTests
 
 ROUTES: dict[str, bytes] = {}
 HITS: dict[str, int] = {}
@@ -53,7 +51,9 @@ class _TTYConsole(Console):
         return True
 
 
-class FetchTests(unittest.TestCase):
+class FetchTests(HomeRedirectTests):
+    PREFIX = "ssvd-fetch-"
+
     @classmethod
     def setUpClass(cls):
         ROUTES.clear()
@@ -78,20 +78,8 @@ class FetchTests(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-fetch-")
-        os.environ["SSVD_HOME"] = self.tmp
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
+        super().setUp()
         self.dest = program_dest("prog")
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _config(self, stream: str = "/pairs") -> dict:
         return {"program": "prog", "versions": {"url": [f"{self.base}{stream}"]}}
@@ -347,7 +335,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(code, 0)
         final = self.dest / "b1"
         self.assertEqual(
-            (final / "info.txt").read_text(), f"prog\nb1\n\n{self.tmp}\nprog-b1\n"
+            (final / "info.txt").read_text(), f"prog\nb1\n\n{self.home}\nprog-b1\n"
         )
         dest_lines = (final / "dest.txt").read_text().splitlines()
         self.assertEqual(dest_lines[0], str(self.dest))

@@ -1,14 +1,12 @@
 """Tests for ssvd.cache — digest record storage, loading, and removal."""
 
 import os
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 
 from ssvd import cache
 from ssvd.errors import SsvdError
 from ssvd.pairs import Pair
+from tests.harness import HomeRedirectTests
 
 RECORD = {
     "version": "b1",
@@ -18,18 +16,8 @@ RECORD = {
 }
 
 
-class CacheTests(unittest.TestCase):
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.home = Path(tempfile.mkdtemp(prefix="ssvd-cache-test-"))
-        os.environ["SSVD_HOME"] = str(self.home)
-
-    def tearDown(self):
-        shutil.rmtree(self.home, ignore_errors=True)
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
+class CacheTests(HomeRedirectTests):
+    PREFIX = "ssvd-cache-test-"
 
     def test_given_no_cache_dir_when_save_then_record_round_trips(self):
         # arrange
@@ -112,18 +100,8 @@ class CacheTests(unittest.TestCase):
         )
 
 
-class VersionsCacheTests(unittest.TestCase):
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.home = Path(tempfile.mkdtemp(prefix="ssvd-versions-cache-test-"))
-        os.environ["SSVD_HOME"] = str(self.home)
-
-    def tearDown(self):
-        shutil.rmtree(self.home, ignore_errors=True)
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
+class VersionsCacheTests(HomeRedirectTests):
+    PREFIX = "ssvd-versions-cache-test-"
 
     def test_given_pairs_when_save_then_round_trip_preserves_fields(self):
         # arrange

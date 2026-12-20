@@ -2,19 +2,16 @@
 
 import http.server
 import json
-import os
-import shutil
-import tempfile
 import threading
 import unittest
 from argparse import Namespace
 from io import StringIO
-from pathlib import Path
 
 from ssvd import cache, commands, registry
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 from ssvd.pairs import Pair
+from tests.harness import HomeRedirectTests
 
 ROUTES: dict[str, bytes] = {}
 
@@ -58,7 +55,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-class RegisterTests(unittest.TestCase):
+class RegisterTests(HomeRedirectTests):
+    PREFIX = "ssvd-commands-"
+
     @classmethod
     def setUpClass(cls):
         ROUTES.clear()
@@ -75,23 +74,8 @@ class RegisterTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-commands-")
-        os.environ["SSVD_HOME"] = self.tmp
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
     def _write_config(self, config: dict) -> str:
-        path = Path(self.tmp) / "cfg.json"
+        path = self.home / "cfg.json"
         path.write_text(json.dumps(config))
         return str(path)
 
@@ -115,7 +99,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "found 2 versions\n")
         self.assertEqual(registry.load_config("testprog"), config)
-        self.assertTrue((Path(self.tmp) / "configs" / "testprog.json").is_file())
+        self.assertTrue((self.home / "configs" / "testprog.json").is_file())
 
     def test_given_no_program_argument_when_registered_then_config_field_used(self):
         # arrange
@@ -134,7 +118,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(code, 0)
         stored = registry.load_config("renamed")
         self.assertEqual(stored["program"], "renamed")
-        self.assertFalse((Path(self.tmp) / "configs" / "testprog.json").exists())
+        self.assertFalse((self.home / "configs" / "testprog.json").exists())
 
     # --- refusals -----------------------------------------------------------
 
@@ -160,13 +144,13 @@ class RegisterTests(unittest.TestCase):
         # arrange / act / assert
         with self.assertRaises(SsvdError) as ctx:
             commands.register(
-                self.console, Namespace(program=None, config=str(Path(self.tmp) / "nope.json"))
+                self.console, Namespace(program=None, config=str(self.home / "nope.json"))
             )
         self.assertIn("not found", str(ctx.exception))
 
     def test_given_malformed_json_config_when_registered_then_error(self):
         # arrange
-        path = Path(self.tmp) / "cfg.json"
+        path = self.home / "cfg.json"
         path.write_text("{not json")
         # act / assert
         with self.assertRaises(SsvdError):
@@ -174,7 +158,7 @@ class RegisterTests(unittest.TestCase):
 
     def test_given_config_not_object_when_registered_then_error(self):
         # arrange
-        path = Path(self.tmp) / "cfg.json"
+        path = self.home / "cfg.json"
         path.write_text("[]")
         # act / assert
         with self.assertRaises(SsvdError):
@@ -202,7 +186,7 @@ class RegisterTests(unittest.TestCase):
 
     def test_given_root_hooks_in_config_when_registered_then_hooks_not_executed(self):
         # arrange: a root 'before' hook would create a marker file if it ran
-        marker = Path(self.tmp) / "hook-ran"
+        marker = self.home / "hook-ran"
         config = self._url_config(before=[f"touch {marker}"])
         # act
         self._register(config)
@@ -236,7 +220,9 @@ class RegisterTests(unittest.TestCase):
         )
 
 
-class ListTests(unittest.TestCase):
+class ListTests(HomeRedirectTests):
+    PREFIX = "ssvd-list-"
+
     @classmethod
     def setUpClass(cls):
         ROUTES.clear()
@@ -252,21 +238,6 @@ class ListTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
-
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-list-")
-        os.environ["SSVD_HOME"] = self.tmp
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _register(self, program: str = "testprog", **top) -> dict:
         config = {
@@ -299,7 +270,7 @@ class ListTests(unittest.TestCase):
     def test_given_version_in_dest_when_listed_then_checkmark(self):
         # arrange
         self._register()
-        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
         # act
         self._list()
         # assert
@@ -307,7 +278,7 @@ class ListTests(unittest.TestCase):
 
     def test_given_custom_dest_when_listed_then_checkmark_uses_config_dest(self):
         # arrange
-        custom = Path(self.tmp) / "mydest"
+        custom = self.home / "mydest"
         self._register(dest=str(custom))
         (custom / "b2").mkdir(parents=True)
         # act
@@ -363,7 +334,7 @@ class ListTests(unittest.TestCase):
         registry.save_config(
             {"program": "otherprog", "versions": {"url": ["https://x/y"]}}
         )
-        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
         # act
         code = self._list(program=None)
         # assert
@@ -471,7 +442,7 @@ class ListTests(unittest.TestCase):
         # arrange
         self._register()
         self._list()
-        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
         # act
         self._list_cached()
         # assert: ✓ is a local dest check, works identically from cache
@@ -569,7 +540,9 @@ class ListTests(unittest.TestCase):
         self.assertTrue(self.console.stdout.getvalue().startswith("cached "))
 
 
-class FetchCommandTests(unittest.TestCase):
+class FetchCommandTests(HomeRedirectTests):
+    PREFIX = "ssvd-fetchcmd-"
+
     @classmethod
     def setUpClass(cls):
         ROUTES.clear()
@@ -592,21 +565,6 @@ class FetchCommandTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-fetchcmd-")
-        os.environ["SSVD_HOME"] = self.tmp
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
     def _register(self, program: str = "testprog") -> None:
         registry.save_config(
             {"program": program, "versions": {"url": [f"{self.base}/f/a"]}}
@@ -623,7 +581,7 @@ class FetchCommandTests(unittest.TestCase):
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
-        dest = Path(self.tmp) / "programs" / "testprog"
+        dest = self.home / "programs" / "testprog"
         self.assertEqual((dest / "b1" / "b1.part").read_bytes(), self.blob)
 
     def test_given_unregistered_program_when_fetched_through_cli_then_exit_1(self):
@@ -649,7 +607,7 @@ class FetchCommandTests(unittest.TestCase):
         code = cli.main(["list", "testprog", "--page-size", "0"], console=self.console)
         # assert: .parts exists in dest but is not a version
         self.assertEqual(code, 0)
-        self.assertTrue((Path(self.tmp) / "programs" / "testprog" / ".parts").is_dir())
+        self.assertTrue((self.home / "programs" / "testprog" / ".parts").is_dir())
         self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1  ✓\n")
 
     def test_given_fetched_version_when_listed_without_program_then_count_excludes_parts(self):
@@ -664,21 +622,8 @@ class FetchCommandTests(unittest.TestCase):
         self.assertIn("testprog  1  b1", self.console.stdout.getvalue())
 
 
-class UnregisterTests(unittest.TestCase):
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-unreg-")
-        os.environ["SSVD_HOME"] = self.tmp
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
+class UnregisterTests(HomeRedirectTests):
+    PREFIX = "ssvd-unreg-"
 
     def _register(self, program: str = "testprog", **top) -> dict:
         config = {"program": program, "versions": {"url": ["https://x/y"]}, **top}
@@ -697,13 +642,13 @@ class UnregisterTests(unittest.TestCase):
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "unregistered testprog\n")
-        self.assertFalse((Path(self.tmp) / "configs" / "testprog.json").exists())
+        self.assertFalse((self.home / "configs" / "testprog.json").exists())
         self.assertEqual(registry.list_programs(), [])
 
     def test_given_registered_program_when_unregistered_then_dest_untouched(self):
         # arrange
         self._register()
-        dest = Path(self.tmp) / "programs" / "testprog"
+        dest = self.home / "programs" / "testprog"
         (dest / "b1").mkdir(parents=True)
         # act
         self._unregister()
@@ -721,12 +666,12 @@ class UnregisterTests(unittest.TestCase):
         # act
         self._unregister()
         # assert
-        self.assertFalse((Path(self.tmp) / "cache" / "testprog").exists())
+        self.assertFalse((self.home / "cache" / "testprog").exists())
 
     def test_given_purge_when_dest_present_then_dest_deleted_and_reported(self):
         # arrange
         self._register()
-        dest = Path(self.tmp) / "programs" / "testprog"
+        dest = self.home / "programs" / "testprog"
         (dest / "b1").mkdir(parents=True)
         # act
         code = self._unregister(purge=True)
@@ -748,7 +693,7 @@ class UnregisterTests(unittest.TestCase):
 
     def test_given_custom_dest_when_purged_then_config_dest_deleted(self):
         # arrange
-        custom = Path(self.tmp) / "mydest"
+        custom = self.home / "mydest"
         self._register(dest=str(custom))
         (custom / "b1").mkdir(parents=True)
         # act
@@ -774,21 +719,8 @@ class UnregisterTests(unittest.TestCase):
         self.assertEqual(registry.list_programs(), [])
 
 
-class CurrentTests(unittest.TestCase):
-    def setUp(self):
-        self._prev = os.environ.get("SSVD_HOME")
-        self.tmp = tempfile.mkdtemp(prefix="ssvd-current-")
-        os.environ["SSVD_HOME"] = self.tmp
-        self.console = Console(
-            stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
-        )
-
-    def tearDown(self):
-        if self._prev is None:
-            os.environ.pop("SSVD_HOME", None)
-        else:
-            os.environ["SSVD_HOME"] = self._prev
-        shutil.rmtree(self.tmp, ignore_errors=True)
+class CurrentTests(HomeRedirectTests):
+    PREFIX = "ssvd-current-"
 
     def _register(self, program: str = "testprog", **top) -> dict:
         config = {"program": program, "versions": {"url": ["https://x/y"]}, **top}
@@ -801,7 +733,7 @@ class CurrentTests(unittest.TestCase):
     def test_given_version_dirs_when_current_then_newest_first_one_per_line(self):
         # arrange
         self._register()
-        dest = Path(self.tmp) / "programs" / "testprog"
+        dest = self.home / "programs" / "testprog"
         for name in ("b1", "b2", "b10"):
             (dest / name).mkdir(parents=True)
         # act
@@ -813,7 +745,7 @@ class CurrentTests(unittest.TestCase):
     def test_given_dot_entries_when_current_then_skipped(self):
         # arrange
         self._register()
-        dest = Path(self.tmp) / "programs" / "testprog"
+        dest = self.home / "programs" / "testprog"
         (dest / "b1").mkdir(parents=True)
         (dest / ".parts").mkdir()
         # act
@@ -824,7 +756,7 @@ class CurrentTests(unittest.TestCase):
     def test_given_plain_files_when_current_then_dirs_only(self):
         # arrange
         self._register()
-        dest = Path(self.tmp) / "programs" / "testprog"
+        dest = self.home / "programs" / "testprog"
         dest.mkdir(parents=True)
         (dest / "notes.txt").write_text("x")
         (dest / "b1").mkdir()
@@ -844,7 +776,7 @@ class CurrentTests(unittest.TestCase):
 
     def test_given_custom_dest_when_current_then_config_dest_listed(self):
         # arrange
-        custom = Path(self.tmp) / "mydest"
+        custom = self.home / "mydest"
         self._register(dest=str(custom))
         (custom / "b2").mkdir(parents=True)
         # act
@@ -861,7 +793,7 @@ class CurrentTests(unittest.TestCase):
     def test_given_current_argv_when_run_through_cli_then_exit_0(self):
         # arrange
         self._register()
-        (Path(self.tmp) / "programs" / "testprog" / "b1").mkdir(parents=True)
+        (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
         from ssvd import cli
         # act
         code = cli.main(["current", "testprog"], console=self.console)
