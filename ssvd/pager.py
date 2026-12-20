@@ -61,6 +61,34 @@ def _hint(allow_select: bool, is_first: bool, is_last: bool) -> str:
     return " · ".join(parts)
 
 
+def _print_items(output, items, render, start, stop):
+    """Write ``items[start:stop]`` as ``"<n>. <render(item)>"`` numbered lines.
+
+    ``stop`` is clamped to the end of ``items``; ``n`` is the global 1-based
+    offset, so every page shows true indices.
+    """
+    for offset in range(start, min(stop, len(items))):
+        output.write(f"{offset + 1}. {render(items[offset])}\n")
+
+
+def _read_command(console, output, hint):
+    """Write the hint and prompt, then read one command line from stdin.
+
+    Returns the stripped command, or ``None`` on EOF. The prompt line is
+    closed with a newline after the input.
+    """
+    output.write("\n")
+    output.write(hint + "\n")
+    output.write("\n")
+    output.write("choice: ")
+    output.flush()
+    line = console.stdin.readline()
+    output.write("\n")  # close the prompt line after the input
+    if line == "":  # EOF
+        return None
+    return line.strip()
+
+
 def paginate(
     console: Console,
     items: Sequence[Any],
@@ -98,44 +126,34 @@ def paginate(
     if total == 0:
         return None
     if page_size == 0:
-        for index, item in enumerate(items, 1):
-            output.write(f"{index}. {render(item)}\n")
+        _print_items(output, items, render, 0, total)
         return None
 
     last_page = (total - 1) // page_size
     if last_page == 0 and not allow_select:
         # Everything fits on one page: print it and return — no hint, no wait.
-        for index, item in enumerate(items, 1):
-            output.write(f"{index}. {render(item)}\n")
+        _print_items(output, items, render, 0, total)
         return None
     page = 0
     try:
         while True:
             start = page * page_size
-            for offset in range(start, min(start + page_size, total)):
-                output.write(f"{offset + 1}. {render(items[offset])}\n")
+            _print_items(output, items, render, start, start + page_size)
             hint = _hint(allow_select, page == 0, page >= last_page)
-            output.write("\n")
-            output.write(hint + "\n")
-            output.write("\n")
-            output.write("choice: ")
-            output.flush()
-            line = console.stdin.readline()
-            output.write("\n")  # close the prompt line after the input
-            if line == "":  # EOF
+            command = _read_command(console, output, hint)
+            if command is None:  # EOF
                 return None
-            line = line.strip()
-            if line == "":  # ENTER
+            if command == "":  # ENTER
                 if page >= last_page:
                     return None
                 page += 1
-            elif line == "p":
+            elif command == "p":
                 if page > 0:
                     page -= 1
-            elif line == "q":
+            elif command == "q":
                 return None
-            elif allow_select and line.isdigit():
-                index = int(line)
+            elif allow_select and command.isdigit():
+                index = int(command)
                 if 1 <= index <= total:
                     return items[index - 1]
             # Unrecognized input (or a number without selection): the loop
