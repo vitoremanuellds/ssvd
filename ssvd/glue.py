@@ -19,13 +19,15 @@ def assemble(use: str, before: list[str], after: list[str] | None) -> str:
     ``after=None`` means url-only mode: the glue prints the fetched bodies
     (they are the pair streams); otherwise ``after`` transforms them.
     """
-    if use == "bash":
-        return _assemble_bash(before, after)
-    if use == "python":
-        return _assemble_python(before, after)
-    if use == "js":
-        return _assemble_js(before, after)
-    raise SsvdError(f"unknown versions-step interpreter '{use}'")
+    try:
+        glue, url_only_tail, extras = _ASSEMBLIES[use]
+    except KeyError:
+        raise SsvdError(f"unknown versions-step interpreter '{use}'")
+    tail = url_only_tail if after is None else _block(after)
+    script = (_block(before) + "\n" + glue).replace("__TAIL__", tail)
+    for placeholder, replacement in extras.items():
+        script = script.replace(placeholder, replacement)
+    return script.replace("__LIMIT__", str(RESULT_LIMIT))
 
 
 def _block(lines: list[str]) -> str:
@@ -125,14 +127,6 @@ exit 0
 """
 
 
-def _assemble_bash(before: list[str], after: list[str] | None) -> str:
-    tail = _BASH_URL_ONLY_TAIL if after is None else _block(after)
-    script = (_block(before) + "\n" + _BASH_GLUE).replace("__TAIL__", tail)
-    return script.replace("__RESULT__", "result_").replace(
-        "__LIMIT__", str(RESULT_LIMIT)
-    )
-
-
 # --------------------------------------------------------------------------
 # python
 # --------------------------------------------------------------------------
@@ -211,12 +205,6 @@ for _svd_path in _svd_paths:
         _svd_sys.stdout.write("\\n")
 raise SystemExit(0)
 '''
-
-
-def _assemble_python(before: list[str], after: list[str] | None) -> str:
-    tail = _PYTHON_URL_ONLY_TAIL if after is None else _block(after)
-    script = (_block(before) + "\n" + _PYTHON_GLUE).replace("__TAIL__", tail)
-    return script.replace("__LIMIT__", str(RESULT_LIMIT))
 
 
 # --------------------------------------------------------------------------
@@ -311,7 +299,12 @@ for (const file of _svd_paths) {
 """
 
 
-def _assemble_js(before: list[str], after: list[str] | None) -> str:
-    tail = _JS_URL_ONLY_TAIL if after is None else _block(after)
-    script = (_block(before) + "\n" + _JS_GLUE).replace("__TAIL__", tail)
-    return script.replace("__LIMIT__", str(RESULT_LIMIT))
+# --------------------------------------------------------------------------
+# assembly table — per-language glue + url-only tail + extra replacements
+# --------------------------------------------------------------------------
+
+_ASSEMBLIES = {
+    "bash": (_BASH_GLUE, _BASH_URL_ONLY_TAIL, {"__RESULT__": "result_"}),
+    "python": (_PYTHON_GLUE, _PYTHON_URL_ONLY_TAIL, {}),
+    "js": (_JS_GLUE, _JS_URL_ONLY_TAIL, {}),
+}
