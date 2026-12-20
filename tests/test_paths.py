@@ -64,6 +64,16 @@ class PathsTests(unittest.TestCase):
         self.assertEqual(dest, Path(tmp) / "programs" / "llama.cpp")
         shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_given_program_when_program_dir_then_under_home_cache(self):
+        # arrange
+        tmp = tempfile.mkdtemp(prefix="ssvd-paths-")
+        os.environ["SSVD_HOME"] = tmp
+        # act
+        directory = paths.program_dir("llama.cpp")
+        # assert
+        self.assertEqual(directory, Path(tmp) / "cache" / "llama.cpp")
+        shutil.rmtree(tmp, ignore_errors=True)
+
     def test_given_tilde_path_when_expand_then_expanded(self):
         # arrange / act
         expanded = paths.expand("~/.cache/tool")
@@ -77,6 +87,7 @@ class PathsTests(unittest.TestCase):
         # act
         paths.configs_dir()
         paths.program_dest("llama.cpp")
+        paths.program_dir("llama.cpp")
         # assert
         self.assertEqual(list(Path(tmp).iterdir()), [])
         shutil.rmtree(tmp, ignore_errors=True)

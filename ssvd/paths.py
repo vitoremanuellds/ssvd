@@ -37,6 +37,11 @@ def cache_root() -> Path:
     return home() / "cache"
 
 
+def program_dir(program: str) -> Path:
+    """Cache directory for a program: <home>/cache/<program>."""
+    return cache_root() / program
+
+
 def expand(path: str) -> Path:
     """Expand ``~`` in a config-supplied path."""
     return Path(path).expanduser()

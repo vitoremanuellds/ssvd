@@ -12,9 +12,9 @@
 | `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
 | `ssvd/commands.py` | one small handler per command — all six implemented |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
-| `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root/cache-root helpers |
+| `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root/cache-root/program-dir helpers |
 | `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: streamed download + sha256 while writing, root hooks, atomic finalize with `--force` swap-aside, best-effort digest recording); `__init__.py` holds the `fetch_program` orchestrator and re-exports it |
-| `ssvd/cache.py` | per-program cache under `cache/<program>/`: digest records (`{version, sha256, archive, url}`, atomic writes) + versions stream (`versions.jsonl`, strict JSONL) for `list --cached` |
+| `ssvd/cache/` | package: `digests.py` (per-version digest records `{version, sha256, archive, url}`, atomic writes — backs `check`) + `versions.py` (versions stream `versions.jsonl`, strict JSONL — backs `list --cached`, plus the age phrase); `__init__.py` re-exports the public API and holds `remove_program` (unregister housekeeping) |
 | `ssvd/check.py` | re-hashes a stored archive against its recorded digest (chunked sha256); refuses loudly on any gap |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
 | `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `best_effort`) — domain-agnostic; no domain types, no Console import (`best_effort` takes a duck-typed console) |
