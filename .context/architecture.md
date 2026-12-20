@@ -13,16 +13,17 @@
 | `ssvd/commands.py` | one small handler per command — all six implemented |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root/cache-root helpers |
-| `ssvd/fetch.py` | fetch lifecycle: version selection, streamed download + sha256, root hooks, atomic finalize, digest recording |
+| `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: streamed download + sha256 while writing, root hooks, atomic finalize with `--force` swap-aside, best-effort digest recording); `__init__.py` holds the `fetch_program` orchestrator and re-exports it |
 | `ssvd/cache.py` | per-program cache under `cache/<program>/`: digest records (`{version, sha256, archive, url}`, atomic writes) + versions stream (`versions.jsonl`, strict JSONL) for `list --cached` |
 | `ssvd/check.py` | re-hashes a stored archive against its recorded digest (chunked sha256); refuses loudly on any gap |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
-| `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) + `natural_key`/`sort_versions` (newest-first ordering) |
-| `ssvd/glue.py` | assembles before + fetch glue + after into one script per interpreter (`use`) |
+| `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `best_effort`) — domain-agnostic; no domain types, no Console import (`best_effort` takes a duck-typed console) |
+| `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) + `natural_key`/`sort_versions` (newest-first ordering) + `safe_version`/`render_pair` (domain helpers: path-safety rule, display line) |
+| `ssvd/glue/` | package: `bash.py` / `python.py` / `js.py` mirroring the `use` values (glue template + URL-only tail each); `__init__.py` holds the `_ASSEMBLIES` table, the table-driven `assemble` (before + glue + after into one script per interpreter), and `RESULT_LIMIT` |
 | `ssvd/pager.py` | line-based pager copied from ssvs (Console-adapted): global numbering, paging, optional selection |
 | `ssvd/scripts.py` | runs the assembled script once in a subprocess (temp work dir, fail-fast) |
-| `ssvd/versions.py` | orchestrator: config validation, env assembly, dedup, `run_versions_step` |
-| `ssvd/registry.py` | registry schema validation + atomic config storage (`validate_config`, `save_config`, `load_config`, `remove_config`, `list_programs`) |
+| `ssvd/versions.py` | orchestrator: env assembly, dedup, `run_versions_step` (versions-block validation shared with registry) |
+| `ssvd/registry/` | package: `validation.py` (spec §3 schema checks — `validate_config`, `validate_versions_step`, `USE_VALUES`) + `storage.py` (atomic config storage + shared JSON-object reader — `save_config`, `load_config`, `read_json_object`, `remove_config`, `list_programs`); `__init__.py` re-exports the public API so all imports keep working |
 | `tests/` | unittest suite, one `test_*.py` per module, SSVD_HOME-redirect isolation |
 
 ## CLI commands

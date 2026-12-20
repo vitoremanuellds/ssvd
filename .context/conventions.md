@@ -26,6 +26,14 @@
 - Given-When-Then with `# arrange` / `# act` / `# assert` comment-delimited blocks in every test.
 - Test method names follow the same format: `test_given_<x>_when_<y>_then_<z>`.
 - `unittest`, no pytest; one `tests/test_*.py` per module.
+- Hermetic classes needing a redirected `$SSVD_HOME` subclass
+  `tests.harness.HomeRedirectTests`: `self.home` (fresh temp dir as `Path`),
+  `self.console` (fake streams), `PREFIX` class attribute for the mkdtemp
+  namespace; env + tempdir cleaned in tearDown.
+- HTTP fixtures come from `tests.harness` too: `start_server(routes)` →
+  `(server, base_url)` (localhost, ephemeral port), `stop_server(server)`;
+  the handler serves `server.routes` (mutable per request) and counts
+  requests in `server.hits`; `_jsonl(pairs)` builds stream bodies.
 
 ## Environment and networking
 - `SSVD_HOME` redirects all paths; `~`-expansion on all config paths.
