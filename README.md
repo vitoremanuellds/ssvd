@@ -2,7 +2,7 @@
 
 Simple Software Version Downloader — discover software versions from any
 source, download them with sha256 verification, and finalize them into folders
-that [ssvs](https://github.com/) can activate. No dependencies beyond Python.
+that [ssvs](https://github.com/vitoremanuellds/ssvs) can activate. No dependencies beyond Python.
 
 First target: llama.cpp GitHub releases. A small JSON config tells ssvd where
 versions live and how to fetch them; ssvd owns the whole lifecycle — source
