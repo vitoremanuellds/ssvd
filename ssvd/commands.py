@@ -4,7 +4,6 @@ Each handler maps one subcommand (spec §5) onto the modules that own its
 work; ``cli.py`` parses and dispatches only.
 """
 
-import json
 import shutil
 from argparse import Namespace
 from pathlib import Path
@@ -20,6 +19,7 @@ from .paths import expand, program_dest
 from .registry import (
     list_programs,
     load_config,
+    read_json_object,
     remove_config,
     save_config,
     validate_config,
@@ -69,13 +69,7 @@ def _read_config(path_str: str) -> dict:
     path = Path(path_str).expanduser()
     if not path.is_file():
         raise SsvdError(f"config file not found: {path_str}")
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as err:
-        raise SsvdError(f"config file is not valid JSON: {err.msg}") from err
-    if not isinstance(config, dict):
-        raise SsvdError("config file must contain a JSON object")
-    return config
+    return read_json_object(path, "config file")
 
 
 def list_versions(console: Console, args: Namespace) -> int:

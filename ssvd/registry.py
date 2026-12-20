@@ -131,18 +131,27 @@ def save_config(config: dict) -> Path:
     return atomic_write(configs_dir(), f"{program}.json", write)
 
 
+def read_json_object(path: Path, label: str) -> dict:
+    """The parse ladder for a JSON-object file: malformed or non-object →
+    :class:`SsvdError` naming ``label``. Missing-file checks stay with the
+    callers — their messages name different things (a program vs a config
+    path).
+    """
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as err:
+        raise SsvdError(f"{label} is not valid JSON: {err.msg}") from err
+    if not isinstance(obj, dict):
+        raise SsvdError(f"{label} is not a JSON object")
+    return obj
+
+
 def load_config(program: str) -> dict:
     """Read ``configs/<program>.json``; missing or malformed → :class:`SsvdError`."""
     path = configs_dir() / f"{program}.json"
     if not path.is_file():
         raise SsvdError(f"program '{program}' is not registered")
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as err:
-        raise SsvdError(f"config for '{program}' is not valid JSON: {err.msg}") from err
-    if not isinstance(config, dict):
-        raise SsvdError(f"config for '{program}' is not a JSON object")
-    return config
+    return read_json_object(path, f"config for '{program}'")
 
 
 def remove_config(program: str) -> Path:
