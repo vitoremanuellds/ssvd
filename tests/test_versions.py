@@ -1,21 +1,12 @@
 """End-to-end tests for ssvd.versions over a local http fixture."""
 
-import http.server
-import json
-import threading
 import unittest
 from io import StringIO
 
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 from ssvd.versions import run_versions_step
-
-ROUTES: dict[str, bytes] = {}
-
-
-def _jsonl(pairs: list[dict]) -> bytes:
-    return ("\n".join(json.dumps(p) for p in pairs) + "\n").encode()
-
+from tests.harness import _jsonl, start_server, stop_server
 
 PAIRS_A = [
     {"version": "b1", "url": "https://example.com/b1.tar.gz", "sha256": "a" * 64},
@@ -27,21 +18,6 @@ PAIRS_B = [
 ]
 
 
-class _Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = ROUTES.get(self.path)
-        if body is None:
-            self.send_error(404)
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
-
-
 def _config(**versions) -> dict:
     return {"program": "testprog", "versions": versions}
 
@@ -49,20 +25,18 @@ def _config(**versions) -> dict:
 class VersionsStepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        ROUTES.clear()
-        ROUTES["/a"] = _jsonl(PAIRS_A)
-        ROUTES["/b"] = _jsonl(PAIRS_B)
-        ROUTES["/ggml-org/llama.cpp/releases"] = _jsonl(PAIRS_A)
-        ROUTES["/testprog"] = _jsonl(PAIRS_A)
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server, cls.base = start_server(
+            {
+                "/a": _jsonl(PAIRS_A),
+                "/b": _jsonl(PAIRS_B),
+                "/ggml-org/llama.cpp/releases": _jsonl(PAIRS_A),
+                "/testprog": _jsonl(PAIRS_A),
+            }
+        )
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
+        stop_server(cls.server)
 
     def setUp(self):
         self.console = Console(

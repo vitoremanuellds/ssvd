@@ -1,8 +1,6 @@
 """Tests for ssvd.commands — the register handler."""
 
-import http.server
 import json
-import threading
 import unittest
 from argparse import Namespace
 from io import StringIO
@@ -11,9 +9,7 @@ from ssvd import cache, commands, registry
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 from ssvd.pairs import Pair
-from tests.harness import HomeRedirectTests
-
-ROUTES: dict[str, bytes] = {}
+from tests.harness import HomeRedirectTests, _jsonl, start_server, stop_server
 
 PAIRS = [
     {"version": "b1", "url": "https://example.com/b1.tar.gz"},
@@ -36,43 +32,18 @@ PAIRS_RICH = [
 ]
 
 
-def _jsonl(pairs: list[dict]) -> bytes:
-    return ("\n".join(json.dumps(p) for p in pairs) + "\n").encode()
-
-
-class _Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = ROUTES.get(self.path)
-        if body is None:
-            self.send_error(404)
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
-
-
 class RegisterTests(HomeRedirectTests):
     PREFIX = "ssvd-commands-"
 
     @classmethod
     def setUpClass(cls):
-        ROUTES.clear()
-        ROUTES["/a"] = _jsonl(PAIRS)
-        ROUTES["/rich"] = _jsonl(PAIRS_RICH)
-        ROUTES["/empty"] = b""
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server, cls.base = start_server(
+            {"/a": _jsonl(PAIRS), "/rich": _jsonl(PAIRS_RICH), "/empty": b""}
+        )
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
+        stop_server(cls.server)
 
     def _write_config(self, config: dict) -> str:
         path = self.home / "cfg.json"
@@ -225,19 +196,13 @@ class ListTests(HomeRedirectTests):
 
     @classmethod
     def setUpClass(cls):
-        ROUTES.clear()
-        ROUTES["/a"] = _jsonl(PAIRS)
-        ROUTES["/rich"] = _jsonl(PAIRS_RICH)
-        ROUTES["/empty"] = b""
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server, cls.base = start_server(
+            {"/a": _jsonl(PAIRS), "/rich": _jsonl(PAIRS_RICH), "/empty": b""}
+        )
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
+        stop_server(cls.server)
 
     def _register(self, program: str = "testprog", **top) -> dict:
         config = {
@@ -545,25 +510,18 @@ class FetchCommandTests(HomeRedirectTests):
 
     @classmethod
     def setUpClass(cls):
-        ROUTES.clear()
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
         cls.blob = b"fetch-payload" * 32
-        ROUTES["/f/b1"] = cls.blob
-        ROUTES["/f/b2"] = cls.blob
-        ROUTES["/f/a"] = _jsonl(
+        cls.server, cls.base = start_server({"/f/b1": cls.blob, "/f/b2": cls.blob})
+        cls.server.routes["/f/a"] = _jsonl(
             [
                 {"version": "b1", "url": f"{cls.base}/f/b1"},
                 {"version": "b2", "url": f"{cls.base}/f/b2"},
             ]
         )
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
+        stop_server(cls.server)
 
     def _register(self, program: str = "testprog") -> None:
         registry.save_config(

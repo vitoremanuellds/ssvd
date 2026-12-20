@@ -1,9 +1,6 @@
 """Tests for ssvd.fetch — selection, download, verify (step 1), hooks, finalize."""
 
 import hashlib
-import http.server
-import json
-import threading
 import unittest
 from io import StringIO
 from pathlib import Path
@@ -13,35 +10,12 @@ from ssvd import cache, fetch
 from ssvd.console import Console
 from ssvd.errors import SsvdError
 from ssvd.paths import program_dest, tmp_root
-from tests.harness import HomeRedirectTests
-
-ROUTES: dict[str, bytes] = {}
-HITS: dict[str, int] = {}
+from tests.harness import HomeRedirectTests, _jsonl, start_server, stop_server
 
 B1 = b"payload-b1" * 64
 B2 = b"payload-b2" * 64
 SHA_B1 = hashlib.sha256(B1).hexdigest()
 SHA_B2 = hashlib.sha256(B2).hexdigest()
-
-
-def _jsonl(pairs: list[dict]) -> bytes:
-    return ("\n".join(json.dumps(p) for p in pairs) + "\n").encode()
-
-
-class _Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        HITS[self.path] = HITS.get(self.path, 0) + 1
-        body = ROUTES.get(self.path)
-        if body is None:
-            self.send_error(404)
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
 
 
 class _TTYConsole(Console):
@@ -56,26 +30,18 @@ class FetchTests(HomeRedirectTests):
 
     @classmethod
     def setUpClass(cls):
-        ROUTES.clear()
-        HITS.clear()
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
-        ROUTES["/b1"] = B1
-        ROUTES["/b2"] = B2
-        ROUTES["/pairs"] = _jsonl(
+        cls.server, cls.base = start_server({"/b1": B1, "/b2": B2})
+        cls.server.routes["/pairs"] = _jsonl(
             [
                 {"version": "b1", "url": f"{cls.base}/b1", "sha256": SHA_B1},
                 {"version": "b2", "url": f"{cls.base}/b2", "sha256": SHA_B2},
             ]
         )
-        ROUTES["/pairs-empty"] = b""
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server.routes["/pairs-empty"] = b""
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
+        stop_server(cls.server)
 
     def setUp(self):
         super().setUp()
@@ -95,7 +61,7 @@ class FetchTests(HomeRedirectTests):
         )
 
     def _set_route(self, path: str, body: bytes):
-        ROUTES[path] = body
+        self.server.routes[path] = body
 
     # --- selection ----------------------------------------------------------
 
@@ -178,20 +144,20 @@ class FetchTests(HomeRedirectTests):
         # arrange
         self._fetch(fetch_all=True)
         first_output = self.console.stdout.getvalue()
-        hits_after_first = dict(HITS)
+        hits_after_first = dict(self.server.hits)
         # act
         code = self._fetch(fetch_all=True)
         # assert: no artifact re-downloaded, no new output
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), first_output)
         for path in ("/b1", "/b2"):
-            self.assertEqual(HITS.get(path), hits_after_first.get(path))
+            self.assertEqual(self.server.hits.get(path), hits_after_first.get(path))
 
     def test_given_all_force_when_existing_then_every_version_refetched(self):
         # arrange
         self._fetch(fetch_all=True)
         first_output = self.console.stdout.getvalue()
-        hits_after_first = dict(HITS)
+        hits_after_first = dict(self.server.hits)
         # act
         code = self._fetch(fetch_all=True, force=True)
         # assert: every version re-downloaded despite being present
@@ -199,8 +165,8 @@ class FetchTests(HomeRedirectTests):
         self.assertEqual(
             self.console.stdout.getvalue(), first_output + "fetched b2\nfetched b1\n"
         )
-        self.assertEqual(HITS["/b2"], hits_after_first["/b2"] + 1)
-        self.assertEqual(HITS["/b1"], hits_after_first["/b1"] + 1)
+        self.assertEqual(self.server.hits["/b2"], hits_after_first["/b2"] + 1)
+        self.assertEqual(self.server.hits["/b1"], hits_after_first["/b1"] + 1)
 
     def test_given_all_with_version_when_fetched_then_error(self):
         # arrange / act / assert
@@ -214,7 +180,7 @@ class FetchTests(HomeRedirectTests):
         (self.dest / "b1").mkdir(parents=True)
 
         def artifact_hits():
-            return {p: HITS.get(p, 0) for p in ("/b1", "/b2")}
+            return {p: self.server.hits.get(p, 0) for p in ("/b1", "/b2")}
 
         hits_before = artifact_hits()
         # act / assert: the versions step still runs live, but no artifact downloads
