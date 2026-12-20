@@ -12,7 +12,7 @@
 
 ## Scope (v1)
 - In: JSON config registry; versions step (fetch + optional transform); download, verify, hooks, atomic finalize; CLI commands register/unregister/list/fetch/current/check.
-- First target: ggml-org/llama.cpp GitHub releases — shipped as `examples/llama.cpp.json` (tar.gz assets; platform via the `variables.asset` knob).
+- First target: ggml-org/llama.cpp GitHub releases — shipped as `examples/llama.cpp.json` (tar.gz assets; platform via the `variables.asset` knob). `examples/` also carries `llama.cpp-full.json` and `llama.cpp-unsloth.json`: one pair per asset, versions composed from the release tag plus platform tokens (unique versions are required by dedup + dest layout), tags = os/back-end/arch.
 - Out: building from source; model weights (`.gguf`); parallel/resumable downloads and queues; Windows beyond bash via Git-Bash/WSL.
 
 ## Tech stack
@@ -21,6 +21,7 @@
 - Single package `ssvd/` + `bin/ssvd` bash launcher (ssvs pattern: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"`).
 
 ## Directory layout
+- Repo: `ssvd/` package + `bin/ssvd` launcher, `tests/`, `examples/`, `docs/config.md` (user-facing config reference: schema, built-in variables, authoring guide); README is the quickstart linking it.
 - Base: `$SSVD_HOME` if set, else `~/.ssvd`; `SSVD_HOME` redirects everything (tests, alternate installs).
 - `configs/<program>.json` — one registry entry per program.
 - `programs/<program>/<version>/` — default dest; finalized, complete folders only.

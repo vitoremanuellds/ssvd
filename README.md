@@ -77,6 +77,19 @@ yours and stay unless you ask otherwise:
 Errors print as `ssvd: <message>` on stderr with exit code 1; the destination
 is never left half-written.
 
+## Configuration
+
+Each program is one JSON config that tells ssvd where its versions live and
+how to discover them: source urls, optional transform code, template
+variables, and per-download hooks. `ssvd register` validates the schema,
+smoke-tests the source, and stores the config all-or-nothing.
+
+The full reference — every field and validation rule, the built-in
+variables, how the versions step works, and a guide for writing your own
+config — lives in [docs/config.md](docs/config.md).
+`examples/` holds three working llama.cpp configs — see
+[examples/README.md](examples/README.md).
+
 ## The llama.cpp example, end to end
 
 `examples/llama.cpp.json` queries the GitHub releases API and picks one asset
@@ -91,6 +104,12 @@ per release. The platform is a knob — edit `variables.asset` to switch
 Each fetched version lands as a complete folder under the destination
 (`$SSVD_HOME/programs/llama.cpp` by default) — the archive itself stays
 inside the version folder so `check` can re-verify it.
+
+Two sibling configs cover the whole release matrix instead of one asset per
+release — `llama.cpp-full.json` (every ggml-org build) and
+`llama.cpp-unsloth.json` (the unslothai prebuilds). Since ssvd requires
+unique versions, they compose each version from the release tag plus the
+asset's platform tokens — see [examples/README.md](examples/README.md).
 
 Hand the destination to ssvs and activate:
 

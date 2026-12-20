@@ -1,0 +1,62 @@
+{
+  "program": "llama.cpp-unsloth",
+  "versions": {
+    "url": [
+      "https://api.github.com/repos/unslothai/llama.cpp/releases?per_page=100"
+    ],
+    "after": [
+      "import json, os",
+      "# One pair per binary asset. The version is the release tag plus the",
+      "# platform slug (ssvd requires unique versions — they key the pair list",
+      "# and the dest folder); tags tell the assets apart — [os, back-end,",
+      "# arch]. The back-end keeps unsloth's full token, e.g. 'cuda13-portable'",
+      "# or 'rocm-gfx110X'.",
+      "",
+      "def classify(name, tag):",
+      "    if name.startswith('app-'):",
+      "        stem = name[4:-7] if name.endswith('.tar.gz') else name[4:-4]",
+      "        parts = stem[len(tag) + 1:].split('-')",
+      "        os_name, arch, backend = parts[0], parts[1], '-'.join(parts[2:])",
+      "        return [os_name, backend, arch], f\"{tag}-{os_name}-{backend}-{arch}\"",
+      "    if '-bin-macos-' in name:",
+      "        arch = name.split('-bin-macos-')[1].split('.')[0]",
+      "        return ['macos', 'metal', arch], f\"{tag}-macos-metal-{arch}\"",
+      "    return None",
+      "",
+      "releases = json.load(open(os.environ['RESULT_FILE_1'], encoding='utf-8'))",
+      "for release in releases:",
+      "    tag = release.get('tag_name') or ''",
+      "    if release.get('prerelease') or release.get('draft'):",
+      "        continue",
+      "    for asset in release.get('assets', []):",
+      "        name = asset.get('name', '')",
+      "        # binaries only — the 'app-*' prebuilds and the macOS builds;",
+      "        # skips the manifest, checksum, and source artifacts",
+      "        if not (name.endswith('.tar.gz') or name.endswith('.zip')):",
+      "            continue",
+      "        found = classify(name, tag)",
+      "        if found is None:",
+      "            continue",
+      "        tags, version = found",
+      "        pair = {",
+      "            'version': version,",
+      "            'url': asset['browser_download_url'],",
+      "            'tags': tags,",
+      "            'date': release.get('published_at') or '',",
+      "        }",
+      "        digest = asset.get('digest') or ''",
+      "        if digest.startswith('sha256:'):",
+      "            pair['sha256'] = digest[7:]",
+      "        print(json.dumps(pair))"
+    ]
+  },
+  "after": [
+    "mkdir -p \"$DEST/$VERSION\"",
+    "case \"$ARCHIVE\" in",
+    "  *.zip) unzip -q \"$ARCHIVE\" -d \"$TMP\" ;;",
+    "  *.tar.gz) tar -xzf \"$ARCHIVE\" -C \"$TMP\" ;;",
+    "esac",
+    "find \"$TMP\" -mindepth 1 -maxdepth 1 ! -name \"$(basename \"$ARCHIVE\")\" -exec mv {} \"$DEST/$VERSION\"/ \\;",
+    "mv \"$ARCHIVE\" \"$DEST/$VERSION\"/"
+  ]
+}
