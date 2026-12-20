@@ -136,3 +136,7 @@ prompting; a negative value is rejected. When stdin is not a terminal
   hooks all succeeded. Failed fetches clean up after themselves.
 - Configs are the source of truth for where versions come from; ssvd owns the
   lifecycle, your config owns the source knowledge.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
