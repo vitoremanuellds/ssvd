@@ -1,5 +1,6 @@
 """Hermetic tests for the shipped example configs — schema and transform."""
 
+import io
 import json
 import os
 import subprocess
@@ -8,8 +9,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ssvd import commands
+from ssvd.console import Console
 from ssvd.pairs import parse_pairs
 from ssvd.registry import validate_config
+from ssvd.versions import run_versions_step
+from tests.harness import HomeRedirectTests, start_server, stop_server
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -45,6 +50,9 @@ def _releases_fixture() -> list[dict]:
         {
             "tag_name": "b99",
             "published_at": "2025-07-01T00:00:00Z",
+            # llama.cpp ships every release as a pre-release — the full
+            # config must keep them (only drafts are skipped)
+            "prerelease": True,
             "assets": [
                 {
                     "name": "llama-b99-bin-macos-arm64.tar.gz",
@@ -87,6 +95,30 @@ def _run_transform(config: dict, releases: list[dict], asset: str) -> str:
         if proc.returncode != 0:
             raise AssertionError(f"transform failed: {proc.stderr}")
         return proc.stdout
+
+
+def _unsloth_releases_fixture() -> list[dict]:
+    return [
+        {
+            "tag_name": "b100",
+            "published_at": "2025-08-01T00:00:00Z",
+            "assets": [
+                {
+                    "name": "app-b100-linux-x64-cuda13-portable.tar.gz",
+                    "browser_download_url": "https://example.com/cuda13.tar.gz",
+                    "digest": "sha256:" + "e" * 64,
+                },
+                {
+                    "name": "llama-b100-bin-macos-arm64.tar.gz",
+                    "browser_download_url": "https://example.com/macos-arm64.tar.gz",
+                },
+                {
+                    "name": "b100-manifest.json",
+                    "browser_download_url": "https://example.com/manifest.json",
+                },
+            ],
+        },
+    ]
 
 
 class ShippedConfigTests(unittest.TestCase):
@@ -158,6 +190,88 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(len(pairs), 1)
         self.assertEqual(pairs[0].version, "b100")
         self.assertEqual(pairs[0].sha256, "a" * 64)
+
+
+class ShippedVersionsStepTests(HomeRedirectTests):
+    """Full versions-step runs of every shipped config, hermetic.
+
+    Each config's ``versions.url`` is redirected to a local fixture
+    server, so glue, the ``use`` interpreter, the transform, and pair
+    parsing all run for real — a config whose ``use`` does not match
+    its transform fails here, not on a user's machine.
+    """
+
+    PREFIX = "ssvd-examples-step-"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server, cls.base = start_server(
+            {
+                "/ggml": json.dumps(_releases_fixture()).encode("utf-8"),
+                "/unsloth": json.dumps(_unsloth_releases_fixture()).encode("utf-8"),
+            }
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        stop_server(cls.server)
+
+    def _step(self, name: str, route: str):
+        config = _load(name)
+        config["versions"]["url"] = [f"{self.base}{route}"]
+        return run_versions_step(config, self.console)
+
+    def test_given_knob_config_when_step_ran_then_one_pair_per_selected_asset(self):
+        # arrange / act
+        pairs = self._step("llama.cpp.json", "/ggml")
+        # assert: the ubuntu-x64 knob picks exactly one asset for b100
+        self.assertEqual([p.version for p in pairs], ["b100"])
+        self.assertEqual(
+            pairs[0].url, "https://example.com/ubuntu-x64.tar.gz"
+        )
+
+    def test_given_full_config_when_step_ran_then_one_pair_per_binary_asset(self):
+        # arrange / act
+        pairs = self._step("llama.cpp-full.json", "/ggml")
+        # assert: b100's three binary assets + b99's macOS build; the
+        # UI artifact (no '-bin-') is skipped
+        self.assertEqual(
+            sorted(p.version for p in pairs),
+            [
+                "b100-ubuntu-x64",
+                "b100-ubuntu-x64-vulkan",
+                "b100-win-cpu-x64",
+                "b99-macos-arm64",
+            ],
+        )
+
+    def test_given_unsloth_config_when_step_ran_then_prebuilts_composed(self):
+        # arrange / act
+        pairs = self._step("llama.cpp-unsloth.json", "/unsloth")
+        # assert: app-* and macOS builds compose; the manifest is skipped
+        self.assertEqual(
+            sorted(p.version for p in pairs),
+            ["b100-linux-cuda13-portable-x64", "b100-macos-metal-arm64"],
+        )
+
+    def test_given_full_config_when_registered_then_versions_found_and_cache_seeded(self):
+        # arrange: end-to-end register through the handler, not just the step
+        config = _load("llama.cpp-full.json")
+        config["versions"]["url"] = [f"{self.base}/ggml"]
+        config_path = self.home / "llama.cpp-full.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        console = Console(
+            stdin=io.StringIO(), stdout=io.StringIO(), stderr=io.StringIO()
+        )
+        args = type("A", (), {"program": None, "config": str(config_path)})()
+        # act
+        code = commands.register(console, args)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("found 4 versions", console.stdout.getvalue())
+        from ssvd import cache
+
+        self.assertEqual(len(cache.load_versions("llama.cpp-full")), 4)
 
 
 if __name__ == "__main__":

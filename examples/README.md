@@ -28,7 +28,9 @@ token that tells the asset apart (os, back-end, arch, build numbers like
 
 - The full/unsloth configs' root `after` hooks unpack `.tar.gz` with `tar`
   and `.zip` with `unzip` — `unzip` must be installed for Windows assets.
-- Pre-release and draft releases are skipped.
+- Draft releases are skipped. The full config keeps pre-releases too —
+  llama.cpp ships every release as a pre-release, so skipping them would
+  find nothing.
 - Both hit the GitHub API unauthenticated: 60 requests/hour per IP. `register`
   and every `list`/`fetch` re-run the versions step, so rapid iteration can
   exhaust the limit (HTTP 403). Authenticate with a `GITHUB_TOKEN` header in

@@ -1,6 +1,7 @@
 {
   "program": "llama.cpp-unsloth",
   "versions": {
+    "use": "python",
     "url": [
       "https://api.github.com/repos/unslothai/llama.cpp/releases?per_page=100"
     ],

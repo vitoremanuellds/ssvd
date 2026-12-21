@@ -1,6 +1,7 @@
 {
   "program": "llama.cpp-full",
   "versions": {
+    "use": "python",
     "url": [
       "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100"
     ],
@@ -34,7 +35,8 @@
       "releases = json.load(open(os.environ['RESULT_FILE_1'], encoding='utf-8'))",
       "for release in releases:",
       "    tag = release.get('tag_name') or ''",
-      "    if release.get('prerelease') or release.get('draft'):",
+      "    # Drafts only — llama.cpp ships every release as a pre-release.",
+      "    if release.get('draft'):",
       "        continue",
       "    for asset in release.get('assets', []):",
       "        name = asset.get('name', '')",
