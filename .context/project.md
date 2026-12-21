@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's mission, scope, tech stack, directory layout, and relationship to ssvs
 - Entry points: ssvd-spec.md (authoritative spec, v1.1); ~/ssvs (reference implementation)
-- State: full CLI surface implemented — register/unregister/list/fetch/current/check, digest cache backing `check`, versions cache backing `list --cached`; first target shipped as `examples/llama.cpp.json` + README
+- State: full CLI surface implemented — register/update/unregister/list/fetch/current/check, digest cache backing `check`, versions cache backing `list`/`fetch` by default (refreshed by `update`); first target shipped as `examples/llama.cpp.json` + README
 
 ## Mission
 - ssvd (Simple Software Version Downloader): a lightweight, dependency-free CLI.
@@ -11,7 +11,7 @@
 - Design principle: the CLI owns the lifecycle; user configs own the source knowledge.
 
 ## Scope (v1)
-- In: JSON config registry; versions step (fetch + optional transform); download, verify, hooks, atomic finalize; CLI commands register/unregister/list/fetch/current/check.
+- In: JSON config registry; versions step (fetch + optional transform); download, verify, hooks, atomic finalize; CLI commands register/update/unregister/list/fetch/current/check.
 - First target: ggml-org/llama.cpp GitHub releases — shipped as `examples/llama.cpp.json` (tar.gz assets; platform via the `variables.asset` knob). `examples/` also carries `llama.cpp-full.json` and `llama.cpp-unsloth.json`: one pair per asset, versions composed from the release tag plus platform tokens (unique versions are required by dedup + dest layout), tags = os/back-end/arch.
 - Out: building from source; model weights (`.gguf`); parallel/resumable downloads and queues; Windows beyond bash via Git-Bash/WSL.
 
@@ -30,7 +30,7 @@
 
 ## Relationship to ssvs
 - ssvs activates version folders; ssvd produces them — dest layouts are ssvs-compatible by construction (version = directory name).
-- Workflow: `ssvd register` → `ssvd list` → `ssvd fetch` → `ssvs use`; indexes agree because both tools list newest-first in natural order.
+- Workflow: `ssvd register` → `ssvd update` → `ssvd list` → `ssvd fetch` → `ssvs use`; indexes agree because both tools list newest-first in natural order.
 - ssvs defaults to shim link mode; registering an ssvd dest needs no special care (either link mode works).
 - `~/ssvs` is the reference implementation: conventions and small helpers (natural sort, pager, picker, atomic writes) are copied from it, not redesigned.
 - Deferred v2 convenience: `ssvd fetch --use` flips the ssvs exposure after finalizing.

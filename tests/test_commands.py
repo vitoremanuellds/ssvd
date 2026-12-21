@@ -184,7 +184,7 @@ class RegisterTests(HomeRedirectTests):
         config = self._url_config()
         # act
         code = self._register(config)
-        # assert: list --cached works immediately after registering
+        # assert: the versions cache is seeded immediately at register
         self.assertEqual(code, 0)
         self.assertEqual(
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
@@ -213,54 +213,71 @@ class ListTests(HomeRedirectTests):
         registry.save_config(config)
         return config
 
-    def _list(self, program: str | None = "testprog", page_size=None) -> int:
-        args = Namespace(program=program, page_size=page_size, cached=False)
+    def _list(
+        self, program: str | None = "testprog", page_size=None, refresh=False
+    ) -> int:
+        args = Namespace(program=program, page_size=page_size, refresh=refresh)
         return commands.list_versions(self.console, args)
 
-    def _list_cached(self, program: str | None = "testprog", page_size=None) -> int:
-        args = Namespace(program=program, page_size=page_size, cached=True)
-        return commands.list_versions(self.console, args)
+    def _seed_cache(self) -> None:
+        """Populate the versions cache from the live /a stream, then clear output."""
+        self._list(refresh=True)
+        self.console.stdout.truncate(0)
+        self.console.stdout.seek(0)
 
     # --- list <program> -----------------------------------------------------
 
     def test_given_registered_program_when_listed_then_newest_first_numbered(self):
-        # arrange
+        # arrange: cache seeded from the live stream; default list is cached
         self._register()
+        self._seed_cache()
         # act
         code = self._list()
-        # assert: non-TTY console prints everything; natural order b2 > b1
+        # assert: age line first, then natural order b2 > b1
         self.assertEqual(code, 0)
-        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
+        self.assertEqual(
+            self.console.stdout.getvalue(), "cached a few seconds ago\n1. b2\n2. b1\n"
+        )
 
     def test_given_version_in_dest_when_listed_then_checkmark(self):
         # arrange
         self._register()
+        self._seed_cache()
         (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
         # act
         self._list()
         # assert
-        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1  ✓\n")
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "cached a few seconds ago\n1. b2\n2. b1  ✓\n",
+        )
 
     def test_given_custom_dest_when_listed_then_checkmark_uses_config_dest(self):
         # arrange
         custom = self.home / "mydest"
         self._register(dest=str(custom))
+        self._seed_cache()
         (custom / "b2").mkdir(parents=True)
         # act
         self._list()
         # assert
-        self.assertEqual(self.console.stdout.getvalue(), "1. b2  ✓\n2. b1\n")
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "cached a few seconds ago\n1. b2  ✓\n2. b1\n",
+        )
 
     def test_given_date_and_tags_when_listed_then_shown_in_line(self):
-        # arrange
+        # arrange: rich stream seeded live, then served from cache
         registry.save_config(
             {"program": "testprog", "versions": {"url": [f"{self.base}/rich"]}}
         )
+        self._seed_cache()
         # act
         self._list()
         # assert: v1.10 > v1.9 naturally; date and tags rendered
         self.assertEqual(
             self.console.stdout.getvalue(),
+            "cached a few seconds ago\n"
             "1. v1.10  2026-01-02  rc,nightly\n2. v1.9  2026-01-01  stable\n",
         )
 
@@ -269,8 +286,8 @@ class ListTests(HomeRedirectTests):
         registry.save_config(
             {"program": "testprog", "versions": {"url": [f"{self.base}/empty"]}}
         )
-        # act
-        code = self._list()
+        # act: --refresh is the live path that can see the empty stream
+        code = self._list(refresh=True)
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "")
@@ -286,9 +303,9 @@ class ListTests(HomeRedirectTests):
         registry.save_config(
             {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
         )
-        # act / assert
+        # act / assert: only --refresh touches the dead source
         with self.assertRaises(SsvdError):
-            self._list()
+            self._list(refresh=True)
         self.assertEqual(self.console.stdout.getvalue(), "")
 
     # --- list (no program) ---------------------------------------------------
@@ -326,63 +343,59 @@ class ListTests(HomeRedirectTests):
         self.assertEqual(code, 0)
         self.assertIn("testprog  0  -", self.console.stdout.getvalue())
 
-    # --- versions cache: --cached and refresh ----------------------------------
+    # --- versions cache: cached by default, --refresh live ---------------------
 
-    def test_given_registered_program_when_listed_then_versions_cache_written(self):
+    def test_given_registered_program_when_listed_with_refresh_then_versions_cache_written(self):
         # arrange
         self._register()
         # act
-        self._list()
+        self._list(refresh=True)
         # assert
         cached = cache.load_versions("testprog")
         self.assertEqual([p.version for p in cached], ["b1", "b2"])
 
-    def test_given_stale_cache_when_listed_again_then_cache_refreshed(self):
+    def test_given_stale_cache_when_refreshed_then_cache_replaced(self):
         # arrange: cache corrupted behind the tool's back
         self._register()
-        self._list()
+        self._list(refresh=True)
         cache.versions_path("testprog").write_text("corrupt\n", encoding="utf-8")
         # act
-        self._list()
+        self._list(refresh=True)
         # assert: the successful run overwrote the corrupt file
         self.assertEqual(
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
         )
 
-    def test_given_cached_stream_when_source_dies_then_plain_list_fails_cache_survives(self):
+    def test_given_cached_stream_when_source_dies_then_plain_list_served_from_cache(self):
         # arrange: cached from a live run, then the config points at a 404
         self._register()
-        self._list()
+        self._list(refresh=True)
         registry.save_config(
             {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
         )
-        # act: plain list fails against the dead source
-        with self.assertRaises(SsvdError):
-            self._list()
-        # assert: cache untouched, and --cached still serves it
+        # act: plain list is cached, so the dead source does not matter
+        code = self._list()
+        # assert: cache untouched and served with the age line
+        self.assertEqual(code, 0)
         self.assertEqual(
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
         )
-        code = self._list_cached()
-        self.assertEqual(code, 0)
         self.assertIn("1. b2", self.console.stdout.getvalue())
 
-    def test_given_cached_stream_when_listed_cached_then_age_line_and_rows(self):
+    def test_given_cached_stream_when_listed_then_age_line_and_rows(self):
         # arrange
         self._register()
-        self._list()
-        self.console.stdout.truncate(0)
-        self.console.stdout.seek(0)
-        # act
-        code = self._list_cached()
-        # assert: no versions step ran; age line first, then the usual rows
+        self._seed_cache()
+        # act: default list — no versions step ran
+        code = self._list()
+        # assert: age line first, then the usual rows
         self.assertEqual(code, 0)
         self.assertEqual(
             self.console.stdout.getvalue(),
             "cached a few seconds ago\n1. b2\n2. b1\n",
         )
 
-    def test_given_dead_source_when_listed_cached_then_served_without_network(self):
+    def test_given_dead_source_when_listed_then_served_without_network(self):
         # arrange: config points at a 404; cache seeded directly (no live run)
         registry.save_config(
             {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
@@ -395,7 +408,7 @@ class ListTests(HomeRedirectTests):
             ],
         )
         # act
-        code = self._list_cached()
+        code = self._list()
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(
@@ -403,49 +416,24 @@ class ListTests(HomeRedirectTests):
             "cached a few seconds ago\n1. b2\n2. b1\n",
         )
 
-    def test_given_version_in_dest_when_listed_cached_then_checkmark(self):
-        # arrange
-        self._register()
-        self._list()
-        (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
-        # act
-        self._list_cached()
-        # assert: ✓ is a local dest check, works identically from cache
-        self.assertIn("2. b1  ✓", self.console.stdout.getvalue())
-
-    def test_given_no_cache_when_listed_cached_then_error_with_advice(self):
+    def test_given_no_cache_when_listed_then_error_with_advice(self):
         # arrange
         self._register()
         # act / assert
         with self.assertRaises(SsvdError) as ctx:
-            self._list_cached()
+            self._list()
         message = str(ctx.exception)
         self.assertIn("no cached versions for testprog", message)
-        self.assertIn("run ssvd list testprog first", message)
+        self.assertIn("run ssvd update testprog first", message)
 
-    def test_given_malformed_cache_when_listed_cached_then_error(self):
+    def test_given_malformed_cache_when_listed_then_error(self):
         # arrange
         self._register()
         cache.save_versions("testprog", [Pair(version="b1", url="u")])
         cache.versions_path("testprog").write_text("{not jsonl\n", encoding="utf-8")
         # act / assert
         with self.assertRaises(SsvdError):
-            self._list_cached()
-
-    def test_given_unregistered_program_when_listed_cached_then_error(self):
-        # arrange / act / assert
-        with self.assertRaises(SsvdError) as ctx:
-            self._list_cached(program="ghost")
-        self.assertIn("not registered", str(ctx.exception))
-
-    def test_given_no_program_when_listed_cached_then_flag_ignored_dest_based(self):
-        # arrange
-        self._register()
-        # act
-        code = self._list_cached(program=None)
-        # assert: dest-based one-liners, no age line, cache not involved
-        self.assertEqual(code, 0)
-        self.assertEqual(self.console.stdout.getvalue(), "1. testprog  0  -\n")
+            self._list()
 
     def test_given_cache_write_failure_when_listed_then_warning_and_rows_printed(self):
         # arrange
@@ -457,8 +445,8 @@ class ListTests(HomeRedirectTests):
 
         cache.save_versions = boom
         try:
-            # act
-            code = self._list()
+            # act: --refresh is the path that seeds the cache
+            code = self._list(refresh=True)
         finally:
             cache.save_versions = original
         # assert: the listing succeeded; only the cache write warned
@@ -485,24 +473,140 @@ class ListTests(HomeRedirectTests):
         # arrange
         self._register()
         from ssvd import cli
-        # act
-        code = cli.main(["list", "testprog", "--page-size", "0"], console=self.console)
+        # act: --refresh goes live (no cache yet)
+        code = cli.main(
+            ["list", "testprog", "--page-size", "0", "--refresh"], console=self.console
+        )
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1\n")
 
-    def test_given_list_cached_argv_when_run_through_cli_then_exit_0(self):
-        # arrange
+    def test_given_list_argv_when_run_through_cli_then_cached_by_default(self):
+        # arrange: cache seeded via --refresh, then output cleared
         self._register()
-        self._list()
-        self.console.stdout.truncate(0)
-        self.console.stdout.seek(0)
+        self._seed_cache()
         from ssvd import cli
         # act
-        code = cli.main(["list", "--cached", "testprog"], console=self.console)
+        code = cli.main(["list", "testprog"], console=self.console)
         # assert
         self.assertEqual(code, 0)
         self.assertTrue(self.console.stdout.getvalue().startswith("cached "))
+
+
+class UpdateTests(HomeRedirectTests):
+    PREFIX = "ssvd-update-"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server, cls.base = start_server({"/a": _jsonl(PAIRS)})
+
+    @classmethod
+    def tearDownClass(cls):
+        stop_server(cls.server)
+
+    def _register(self, program: str = "testprog", url: str | None = None) -> None:
+        registry.save_config(
+            {
+                "program": program,
+                "versions": {"url": [url or f"{self.base}/a"]},
+            }
+        )
+
+    def _update(self, program: str | None = "testprog") -> int:
+        return commands.update(self.console, Namespace(program=program))
+
+    def test_given_registered_program_when_updated_then_cache_written_and_reported(self):
+        # arrange
+        self._register()
+        # act
+        code = self._update()
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(), "updated testprog: 2 versions\n"
+        )
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+
+    def test_given_no_program_when_updated_then_every_program_refreshed(self):
+        # arrange
+        self._register("testprog")
+        self._register("otherprog")
+        # act
+        code = self._update(None)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "updated otherprog: 2 versions\nupdated testprog: 2 versions\n",
+        )
+        for program in ("otherprog", "testprog"):
+            self.assertEqual(
+                [p.version for p in cache.load_versions(program)], ["b1", "b2"]
+            )
+
+    def test_given_one_dead_source_when_updated_all_then_others_still_updated(self):
+        # arrange: good program first alphabetically, bad one second
+        self._register("aaa-good")
+        self._register("zzz-bad", url=f"{self.base}/missing")
+        # act
+        code = self._update(None)
+        # assert: exit 1, good program refreshed, bad one uncached
+        self.assertEqual(code, 1)
+        self.assertIn("updated aaa-good: 2 versions\n", self.console.stdout.getvalue())
+        self.assertIn("ssvd:", self.console.stderr.getvalue())
+        self.assertEqual(
+            [p.version for p in cache.load_versions("aaa-good")], ["b1", "b2"]
+        )
+        with self.assertRaises(SsvdError):
+            cache.load_versions("zzz-bad")
+
+    def test_given_dead_source_when_updated_then_error_and_no_cache(self):
+        # arrange
+        self._register(url=f"{self.base}/missing")
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._update()
+        with self.assertRaises(SsvdError):
+            cache.load_versions("testprog")
+
+    def test_given_dead_source_when_reupdated_then_previous_cache_survives(self):
+        # arrange: seed a good cache, then point the config at a 404
+        self._register()
+        self._update()
+        self._register(url=f"{self.base}/missing")
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._update()
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+
+    def test_given_unregistered_program_when_updated_then_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._update("ghost")
+        self.assertIn("not registered", str(ctx.exception))
+
+    def test_given_no_programs_when_updated_then_exit_0_and_nothing_printed(self):
+        # arrange / act
+        code = self._update(None)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    def test_given_update_argv_when_run_through_cli_then_exit_0(self):
+        # arrange
+        self._register()
+        from ssvd import cli
+        # act
+        code = cli.main(["update", "testprog"], console=self.console)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(), "updated testprog: 2 versions\n"
+        )
 
 
 class FetchCommandTests(HomeRedirectTests):
@@ -534,8 +638,8 @@ class FetchCommandTests(HomeRedirectTests):
         # arrange
         self._register()
         from ssvd import cli
-        # act
-        code = cli.main(["fetch", "testprog", "b1"], console=self.console)
+        # act: --refresh goes live (no cache yet)
+        code = cli.main(["fetch", "testprog", "b1", "--refresh"], console=self.console)
         # assert
         self.assertEqual(code, 0)
         self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
@@ -557,8 +661,9 @@ class FetchCommandTests(HomeRedirectTests):
         # arrange
         self._register()
         from ssvd import cli
-        cli.main(["fetch", "testprog", "b1"], console=self.console)
-        # act: a fresh console so the fetch line does not accumulate
+        cli.main(["fetch", "testprog", "b1", "--refresh"], console=self.console)
+        # act: a fresh console so the fetch line does not accumulate;
+        # the --refresh fetch seeded the cache, so plain list is offline
         self.console = Console(
             stdin=StringIO(), stdout=StringIO(), stderr=StringIO()
         )
@@ -566,13 +671,16 @@ class FetchCommandTests(HomeRedirectTests):
         # assert: .parts exists in dest but is not a version
         self.assertEqual(code, 0)
         self.assertTrue((self.home / "programs" / "testprog" / ".parts").is_dir())
-        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n2. b1  ✓\n")
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "cached a few seconds ago\n1. b2\n2. b1  ✓\n",
+        )
 
     def test_given_fetched_version_when_listed_without_program_then_count_excludes_parts(self):
         # arrange
         self._register()
         from ssvd import cli
-        cli.main(["fetch", "testprog", "b1"], console=self.console)
+        cli.main(["fetch", "testprog", "b1", "--refresh"], console=self.console)
         # act
         code = cli.main(["list"], console=self.console)
         # assert

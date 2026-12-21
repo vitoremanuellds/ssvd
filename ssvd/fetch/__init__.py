@@ -12,8 +12,10 @@ package's public API.
 
 from pathlib import Path
 
+from .. import cache
 from ..console import Console
 from ..pairs import sort_versions
+from ..utils import best_effort
 from ..versions import run_versions_step
 
 from .lifecycle import _fetch_one
@@ -31,8 +33,10 @@ def fetch_program(
     version: str | None = None,
     fetch_all: bool = False,
     force: bool = False,
+    refresh: bool = False,
 ) -> int:
-    """Run the versions step live, select, then fetch each selected version.
+    """Select from the cached versions stream (or live with ``refresh``),
+    then fetch each selected version.
 
     Selection mirrors ssvs ``use``: explicit name wins; an all-digit version
     that is not a name is a 1-based newest-first index; no version → picker
@@ -40,7 +44,16 @@ def fetch_program(
     (``--force`` adds the existing ones). Prints one ``fetched <version>``
     line per finalized version; ``--all`` is fail-fast.
     """
-    pairs = sort_versions(run_versions_step(config, console))
+    if refresh:
+        pairs = run_versions_step(config, console)
+        best_effort(
+            console,
+            f"could not cache versions for '{program}'",
+            lambda: cache.save_versions(program, pairs),
+        )
+        pairs = sort_versions(pairs)  # cache keeps emitted order; selection is newest-first
+    else:
+        pairs = sort_versions(cache.load_versions(program))
     for pair in _select(console, program, pairs, dest, version, fetch_all, force):
         _fetch_one(console, config, program, pair, dest, force)
         console.write(f"fetched {pair.version}")

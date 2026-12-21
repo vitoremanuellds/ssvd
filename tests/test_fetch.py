@@ -8,6 +8,7 @@ from unittest import mock
 
 from ssvd import cache, fetch
 from ssvd.console import Console
+from ssvd.pairs import Pair
 from ssvd.errors import SsvdError
 from ssvd.paths import program_dest, tmp_root
 from tests.harness import HomeRedirectTests, _jsonl, start_server, stop_server
@@ -51,6 +52,10 @@ class FetchTests(HomeRedirectTests):
         return {"program": "prog", "versions": {"url": [f"{self.base}{stream}"]}}
 
     def _fetch(self, version=None, **kwargs) -> int:
+        # Default to the live path so selection/lifecycle tests do not
+        # depend on a pre-seeded cache; cached behavior is covered by
+        # the explicit refresh=False tests below.
+        kwargs.setdefault("refresh", True)
         return fetch.fetch_program(
             self.console,
             self._config(kwargs.pop("stream", "/pairs")),
@@ -116,7 +121,7 @@ class FetchTests(HomeRedirectTests):
         console = _TTYConsole(stdin=StringIO("1\n"), stdout=StringIO(), stderr=StringIO())
         # act
         fetch.fetch_program(
-            console, self._config(), "prog", self.dest, version=None
+            console, self._config(), "prog", self.dest, version=None, refresh=True
         )
         # assert: index 1 = newest = b2
         self.assertTrue((self.dest / "b2").is_dir())
@@ -127,7 +132,9 @@ class FetchTests(HomeRedirectTests):
         console = _TTYConsole(stdin=StringIO("q\n"), stdout=StringIO(), stderr=StringIO())
         # act / assert
         with self.assertRaises(SsvdError) as ctx:
-            fetch.fetch_program(console, self._config(), "prog", self.dest)
+            fetch.fetch_program(
+                console, self._config(), "prog", self.dest, refresh=True
+            )
         self.assertIn("cancelled", str(ctx.exception))
         self.assertFalse(self.dest.exists())
 
@@ -278,7 +285,7 @@ class FetchTests(HomeRedirectTests):
         config = self._config(stream)
         config.update(hook_lists)
         return fetch.fetch_program(
-            self.console, config, "prog", self.dest, version=version
+            self.console, config, "prog", self.dest, version=version, refresh=True
         )
 
     def test_given_root_hooks_when_fetched_then_env_and_placeholders_visible(self):
@@ -452,6 +459,39 @@ class FetchTests(HomeRedirectTests):
         with self.assertRaises(SsvdError):
             self._fetch("b1", stream="/pairs-badsha2")
         self.assertIsNone(cache.load_digest("prog", "b1"))
+
+    def test_given_no_cache_when_fetched_then_error_with_advice(self):
+        # arrange: nothing cached for prog
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch("b1", refresh=False)
+        self.assertIn("no cached versions for prog", str(ctx.exception))
+        self.assertIn("run ssvd update prog first", str(ctx.exception))
+
+    def test_given_cached_stream_when_fetched_then_version_finalized(self):
+        # arrange: cache seeded directly, source never consulted
+        cache.save_versions(
+            "prog",
+            [
+                Pair(version="b1", url=f"{self.base}/b1", sha256=SHA_B1),
+                Pair(version="b2", url=f"{self.base}/b2", sha256=SHA_B2),
+            ],
+        )
+        # act
+        code = self._fetch("b1", refresh=False)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
+        self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
+
+    def test_given_refresh_when_fetched_then_versions_cache_written(self):
+        # arrange / act
+        code = self._fetch("b1")  # refresh by default
+        # assert: live run seeded the versions cache as emitted
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [p.version for p in cache.load_versions("prog")], ["b1", "b2"]
+        )
 
     def test_given_cache_write_failure_when_fetched_then_fetch_succeeds_with_warning(self):
         # arrange

@@ -165,7 +165,7 @@ class VersionsCacheTests(HomeRedirectTests):
             cache.load_versions("prog")
         message = str(ctx.exception)
         self.assertIn("no cached versions for prog", message)
-        self.assertIn("run ssvd list prog first", message)
+        self.assertIn("run ssvd update prog first", message)
 
     def test_given_truncated_stream_when_load_then_error(self):
         # arrange

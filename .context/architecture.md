@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.2; all six CLI commands implemented (register/unregister/list/fetch/current/check); digest cache backs `check`, versions cache backs `list --cached`
+- State: design settled in spec v1.2; all seven CLI commands implemented (register/update/unregister/list/fetch/current/check); digest cache backs `check`, versions cache backs `list`/`fetch` by default and is refreshed by `update`
 
 ## Modules
 
@@ -10,11 +10,11 @@
 | `bin/ssvd` | bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"` |
 | `ssvd/__main__.py` | `python -m ssvd` entry, delegates to `cli.main` |
 | `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
-| `ssvd/commands.py` | one small handler per command — all six implemented |
+| `ssvd/commands.py` | one small handler per command — all seven implemented |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root/cache-root/program-dir helpers |
 | `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: streamed download + sha256 while writing, root hooks, atomic finalize with `--force` swap-aside, best-effort digest recording); `__init__.py` holds the `fetch_program` orchestrator and re-exports it |
-| `ssvd/cache/` | package: `digests.py` (per-version digest records `{version, sha256, archive, url}`, atomic writes — backs `check`) + `versions.py` (versions stream `versions.jsonl`, strict JSONL — backs `list --cached`, plus the age phrase); `__init__.py` re-exports the public API and holds `remove_program` (unregister housekeeping) |
+| `ssvd/cache/` | package: `digests.py` (per-version digest records `{version, sha256, archive, url}`, atomic writes — backs `check`) + `versions.py` (versions stream `versions.jsonl`, strict JSONL — backs `list`/`fetch` by default, plus the age phrase); `__init__.py` re-exports the public API and holds `remove_program` (unregister housekeeping) |
 | `ssvd/check.py` | re-hashes a stored archive against its recorded digest (chunked sha256); refuses loudly on any gap |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
 | `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `best_effort`) — domain-agnostic; no domain types, no Console import (`best_effort` takes a duck-typed console) |
@@ -29,10 +29,11 @@
 ## CLI commands
 | Command | Behavior |
 |---|---|
-| `register [program] <config.json>` | validate schema, smoke-test source once, then store (all-or-nothing); print `found N versions`; already-registered → error; CLI `program` arg wins over the config's field |
+| `register [program] <config.json>` | validate schema, smoke-test source once, then store (all-or-nothing); print `found N versions`; already-registered → error; CLI `program` arg wins over the config's field; seeds the versions cache |
+| `update [program]` | refresh the versions cache: run the versions step live and rewrite `versions.jsonl`; no argument updates every registered program, attempting each and exiting 1 if any failed; prints `updated <program>: N versions` |
 | `unregister <program> [--purge]` | config only by default (downloads are the user's) plus the program's cache dir; `--purge` also deletes dest; reports every removal |
-| `list [program] [--page-size N] [--cached]` | numbered, newest-first (natural order); ✓ marks versions in dest; source-backed via the versions step (refreshes the versions cache); `--cached` serves the cached stream with no network (age line first; missing/malformed → exit 1; ignored without a program); no program → dest-based one-liners (name + count + newest), no network |
-| `fetch <program> [version] [--all] [--force]` | download + verify + hooks + finalize |
+| `list [program] [--page-size N] [--refresh]` | numbered, newest-first (natural order); ✓ marks versions in dest; serves the cached stream with no network (age line first; missing/malformed → exit 1 advising `ssvd update`); `--refresh` runs the versions step live and refreshes the cache (ignored without a program); no program → dest-based one-liners (name + count + newest), no network |
+| `fetch <program> [version] [--all] [--force] [--refresh]` | download + verify + hooks + finalize; resolves from the cached versions stream (missing/malformed → exit 1 advising `ssvd update`); `--refresh` runs the versions step live and refreshes the cache first |
 | `current <program>` | version dirs present in dest, newest-first natural order, one per line; dot-prefixed entries skipped; empty dest → nothing, exit 0 |
 | `check <program> <version>` | re-hash `dest/<version>/<archive>` against the digest recorded at fetch; `ok <version>` exit 0, mismatch exit 1; never touches the network |
 
@@ -68,7 +69,7 @@
 - Fail-fast: any non-zero script exit aborts with the script's stderr in `SsvdError`; no partial pair streams.
 
 ## Fetch lifecycle
-1. Versions step (always live) → normalized pairs; select by name, 1-based newest-first index, picker (TTY) / list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), or explicit version — existing without `--force` is an error.
+1. Cached versions stream (or, with `--refresh`, the live versions step, which refreshes the cache first) → normalized pairs; select by name, 1-based newest-first index, picker (TTY) / list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), or explicit version — existing without `--force` is an error.
 2. Download streamed to `<dest>/.parts/<version>.part` (create `.parts` as needed), sha256 hashed while writing; mismatch or network failure discards the `.part`.
 3. Create temp dir `TMP` under `$SSVD_HOME/tmp`; the verified `.part` moves into `TMP` before hooks — the artifact is always in TMP and `{archive}` points at it.
 4. Root `before` then `after`, one command string at a time via `bash -c` in TMP, fail-fast; output captured, stderr surfaced on failure.
@@ -83,7 +84,7 @@
 
 ## Cache
 - Digest records: `$SSVD_HOME/cache/<program>/<version>.json` — `{version, sha256, archive, url}`; `archive` is the artifact's file name inside the version dir (`<version>.part`).
-- Versions cache: `$SSVD_HOME/cache/<program>/versions.jsonl` — the pair stream as emitted by the versions step (strict JSONL); refreshed after every successful `list <program>`, seeded at register; served by `list --cached` (no network, no TTL).
+- Versions cache: `$SSVD_HOME/cache/<program>/versions.jsonl` — the pair stream as emitted by the versions step (strict JSONL, emitted order); refreshed by `ssvd update` (hard failure on write) and by `list`/`fetch --refresh` (best-effort seeding, warning only), seeded at register; served by `list`/`fetch` by default (no network, no TTL); a missing or malformed cache errors advising `ssvd update <program>`.
 - Written by fetch after a successful finalize, only when the pair carried a sha256; atomic (temp + `os.replace`); a `--force` re-fetch overwrites; a write failure warns on stderr and never fails the fetch.
 - `check` re-reads the record and re-hashes `dest/<version>/<archive>` in 64 KiB chunks; no record → refusal advising re-fetch — no live fallback, so `check` never touches the network or user code.
 - `unregister` removes `cache/<program>/` along with the config (ssvd-owned housekeeping metadata).

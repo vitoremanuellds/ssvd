@@ -40,6 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("config", help="path to the config JSON")
 
+    p = sub.add_parser("update", help="refresh cached versions from the source")
+    p.add_argument("program", nargs="?", help="omit to update every registered program")
+
     p = sub.add_parser("unregister", help="remove a program's config")
     p.add_argument("program")
     p.add_argument(
@@ -52,9 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--page-size", type=_non_negative_int, default=None, help="0 prints everything"
     )
     p.add_argument(
-        "--cached",
+        "--refresh",
         action="store_true",
-        help="serve the cached pair stream (no network)",
+        help="run the versions step live and refresh the cache (default: use the cache)",
     )
 
     p = sub.add_parser("fetch", help="download and finalize a version")
@@ -62,6 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("version", nargs="?", help="version name or 1-based list index")
     p.add_argument("--all", action="store_true", help="fetch every missing version")
     p.add_argument("--force", action="store_true", help="re-download existing ones")
+    p.add_argument(
+        "--refresh",
+        action="store_true",
+        help="run the versions step live and refresh the cache (default: use the cache)",
+    )
 
     p = sub.add_parser("current", help="show versions present in the destination")
     p.add_argument("program")
@@ -75,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 _HANDLERS = {
     "register": commands.register,
+    "update": commands.update,
     "unregister": commands.unregister,
     "list": commands.list_versions,
     "fetch": commands.fetch,

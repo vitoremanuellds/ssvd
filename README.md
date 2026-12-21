@@ -40,10 +40,20 @@ smoke-tests the source once, and stores it (all-or-nothing):
     ssvd register llama.cpp examples/llama.cpp.json
     found 100 versions
 
+Refresh the cached versions list — like `apt update`, `list` and `fetch`
+read only the local cache until you do:
+
+    ssvd update llama.cpp
+    updated llama.cpp: 100 versions
+
+    ssvd update            # every registered program
+
 List available versions, numbered newest-first; a ✓ marks versions already in
-the destination:
+the destination. The list comes from the cache (age shown first); use
+`--refresh` to query the source live and refresh the cache instead:
 
     ssvd list llama.cpp
+    cached a few seconds ago
     1. b13525 ✓
     2. b13524
 
@@ -56,6 +66,7 @@ changes):
 
     ssvd fetch llama.cpp --all        # every missing version
     ssvd fetch llama.cpp b13525 --force   # re-download an existing one
+    ssvd fetch llama.cpp --refresh    # live source + refresh cache, then picker
 
 Show which versions are present in the destination:
 

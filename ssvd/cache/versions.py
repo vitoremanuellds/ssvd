@@ -1,9 +1,9 @@
-"""Cached versions stream — the pair stream ``list --cached`` serves.
+"""Cached versions stream — the pair stream ``list``/``fetch`` serve by default.
 
 The stream lives beside the digest records at ``cache/<program>/versions.jsonl``
-(strict JSONL, the pairs contract), refreshed after successful versions-step
-runs and served by ``list --cached`` without the network; ``cache_age`` phrases
-the stream's mtime for that command's age line.
+(strict JSONL, the pairs contract), refreshed by ``ssvd update`` and
+``--refresh`` runs and served by ``list``/``fetch`` without the network;
+``cache_age`` phrases the stream's mtime for ``list``'s age line.
 """
 
 import json
@@ -60,7 +60,7 @@ def cache_age(program: str) -> str:
 
 
 def _no_cache_message(program: str) -> str:
-    return f"no cached versions for {program}; run ssvd list {program} first"
+    return f"no cached versions for {program}; run ssvd update {program} first"
 
 
 def _count(count: int, unit: str) -> str:

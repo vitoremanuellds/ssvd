@@ -16,6 +16,7 @@ LAUNCHER = REPO_ROOT / "bin" / "ssvd"
 
 COMMANDS = {
     "register": ["register", "prog", "cfg.json"],
+    "update": ["update"],
     "unregister": ["unregister", "prog"],
     "list": ["list"],
     "fetch": ["fetch", "prog"],
@@ -75,11 +76,46 @@ class CliTests(HomeRedirectTests):
         # arrange
         parser = cli.build_parser()
         # act
-        args = parser.parse_args(["fetch", "prog", "b5123", "--all", "--force"])
+        args = parser.parse_args(
+            ["fetch", "prog", "b5123", "--all", "--force", "--refresh"]
+        )
         # assert
         self.assertEqual((args.program, args.version), ("prog", "b5123"))
         self.assertTrue(args.all)
         self.assertTrue(args.force)
+        self.assertTrue(args.refresh)
+
+    def test_given_update_without_program_when_parsed_then_program_is_none(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["update"])
+        # assert
+        self.assertIsNone(args.program)
+
+    def test_given_update_with_program_when_parsed_then_program_set(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["update", "prog"])
+        # assert
+        self.assertEqual(args.program, "prog")
+
+    def test_given_list_refresh_when_parsed_then_flag_set(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["list", "prog", "--refresh"])
+        # assert
+        self.assertTrue(args.refresh)
+
+    def test_given_cached_flag_when_parsed_then_usage_error(self):
+        # arrange: --cached was removed when cached became the default
+        parser = cli.build_parser()
+        # act / assert
+        with self.assertRaises(SystemExit) as ctx:
+            parser.parse_args(["list", "--cached", "prog"])
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_given_unregister_with_purge_when_parsed_then_flag_set(self):
         # arrange

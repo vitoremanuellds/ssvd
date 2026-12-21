@@ -55,6 +55,37 @@ def register(console: Console, args: Namespace) -> int:
     return 0
 
 
+def update(console: Console, args: Namespace) -> int:
+    """Refresh the cached versions stream from the source (apt-style update).
+
+    With a program: refresh just it, failing loudly. Without: refresh
+    every registered program, attempting each even if one fails;
+    exit 1 if any failed.
+    """
+    if args.program:
+        _update_one(console, args.program)
+        return 0
+    failed = False
+    for program in list_programs():
+        try:
+            _update_one(console, program)
+        except SsvdError as err:
+            console.error(str(err))
+            failed = True
+    return 1 if failed else 0
+
+
+def _update_one(console: Console, program: str) -> None:
+    """Run the versions step live and replace the program's versions cache."""
+    config = load_config(program)
+    pairs = run_versions_step(config, console)
+    try:
+        cache.save_versions(program, pairs)
+    except OSError as err:
+        raise SsvdError(f"could not cache versions for '{program}': {err}") from err
+    console.write(f"updated {program}: {len(pairs)} versions")
+
+
 def _seed_cache(console: Console, program: str, pairs: list[Pair]) -> None:
     """Best-effort versions-cache write; failure warns, never fails the run."""
     best_effort(
@@ -75,15 +106,17 @@ def _read_config(path_str: str) -> dict:
 def list_versions(console: Console, args: Namespace) -> int:
     """List versions newest-first, or one summary line per program.
 
-    With a program: run its versions step once, sort newest-first in natural
-    order, mark versions present in dest with ✓, then page. Without: numbered
-    dest-based one-liners (name + count + newest) — no network.
+    With a program: serve the cached pair stream (age line first),
+    sorted newest-first in natural order, marking versions present in
+    dest with ✓, then page; `--refresh` runs the versions step live
+    instead and refreshes the cache. Without: numbered dest-based
+    one-liners (name + count + newest) — no network.
     """
     if args.program is None:
-        return _list_all(console, args)  # --cached ignored without a program
-    if args.cached:
-        return _list_cached(console, args.program, args.page_size)
-    return _list_one(console, args.program, args.page_size)
+        return _list_all(console, args)  # --refresh ignored without a program
+    if args.refresh:
+        return _list_one(console, args.program, args.page_size)
+    return _list_cached(console, args.program, args.page_size)
 
 
 def _list_one(console: Console, program: str, page_size: int | None) -> int:
@@ -160,6 +193,7 @@ def fetch(console: Console, args: Namespace) -> int:
         version=args.version,
         fetch_all=args.all,
         force=args.force,
+        refresh=args.refresh,
     )
 
 
