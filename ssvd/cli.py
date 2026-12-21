@@ -59,6 +59,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the versions step live and refresh the cache (default: use the cache)",
     )
+    p.add_argument(
+        "--tag",
+        action="append",
+        metavar="GROUP",
+        help="comma-separated tag tokens (OR within one group); repeat to AND "
+        "groups; substring match against the pair's tags",
+    )
+    p.add_argument(
+        "--search", help="case-insensitive substring of the version to keep"
+    )
 
     p = sub.add_parser("fetch", help="download and finalize a version")
     p.add_argument("program")

@@ -109,6 +109,26 @@ class CliTests(HomeRedirectTests):
         # assert
         self.assertTrue(args.refresh)
 
+    def test_given_list_query_flags_when_parsed_then_tag_list_and_search_set(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(
+            ["list", "prog", "--tag", "cuda,rocm", "--tag", "x64", "--search", "b10"]
+        )
+        # assert: repeated --tag appends; one group per flag
+        self.assertEqual(args.tag, ["cuda,rocm", "x64"])
+        self.assertEqual(args.search, "b10")
+
+    def test_given_list_without_query_flags_when_parsed_then_defaults_none(self):
+        # arrange
+        parser = cli.build_parser()
+        # act
+        args = parser.parse_args(["list", "prog"])
+        # assert
+        self.assertIsNone(args.tag)
+        self.assertIsNone(args.search)
+
     def test_given_cached_flag_when_parsed_then_usage_error(self):
         # arrange: --cached was removed when cached became the default
         parser = cli.build_parser()

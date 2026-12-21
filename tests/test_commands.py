@@ -11,6 +11,13 @@ from ssvd.errors import SsvdError
 from ssvd.pairs import Pair
 from tests.harness import HomeRedirectTests, _jsonl, start_server, stop_server
 
+
+class _TTYConsole(Console):
+    """Console over fake streams that reports itself a TTY."""
+
+    def is_tty(self) -> bool:
+        return True
+
 PAIRS = [
     {"version": "b1", "url": "https://example.com/b1.tar.gz"},
     {"version": "b2", "url": "https://example.com/b2.tar.gz"},
@@ -214,9 +221,20 @@ class ListTests(HomeRedirectTests):
         return config
 
     def _list(
-        self, program: str | None = "testprog", page_size=None, refresh=False
+        self,
+        program: str | None = "testprog",
+        page_size=None,
+        refresh=False,
+        tag=None,
+        search=None,
     ) -> int:
-        args = Namespace(program=program, page_size=page_size, refresh=refresh)
+        args = Namespace(
+            program=program,
+            page_size=page_size,
+            refresh=refresh,
+            tag=tag,
+            search=search,
+        )
         return commands.list_versions(self.console, args)
 
     def _seed_cache(self) -> None:
@@ -491,6 +509,174 @@ class ListTests(HomeRedirectTests):
         # assert
         self.assertEqual(code, 0)
         self.assertTrue(self.console.stdout.getvalue().startswith("cached "))
+
+    # --- query flags: --tag / --search ---------------------------------------
+
+    def _register_rich(self) -> None:
+        """Register against the tagged /rich stream and seed the cache."""
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/rich"]}}
+        )
+        self._seed_cache()
+
+    def test_given_search_flag_when_listed_then_only_matching_versions_shown(self):
+        # arrange: rich stream — v1.10 (rc,nightly) and v1.9 (stable)
+        self._register_rich()
+        # act
+        code = self._list(search="v1.10")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "cached a few seconds ago\n1. v1.10  2026-01-02  rc,nightly\n",
+        )
+
+    def test_given_search_flag_is_case_insensitive_when_listed_then_matches(self):
+        # arrange
+        self._register_rich()
+        # act
+        code = self._list(search="V1.9")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("1. v1.9  2026-01-01  stable", self.console.stdout.getvalue())
+
+    def test_given_tag_group_when_listed_then_or_within_the_group(self):
+        # arrange: --tag stable,nightly matches v1.9 (stable) or v1.10 (nightly)
+        self._register_rich()
+        # act
+        code = self._list(tag=["stable,nightly"])
+        # assert
+        self.assertEqual(code, 0)
+        out = self.console.stdout.getvalue()
+        self.assertIn("1. v1.10", out)
+        self.assertIn("2. v1.9", out)
+
+    def test_given_tag_group_substring_when_listed_then_matches_whole_tag(self):
+        # arrange: 'rc' is a substring of the tag 'rc'
+        self._register_rich()
+        # act
+        code = self._list(tag=["rc"])
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("1. v1.10", self.console.stdout.getvalue())
+        self.assertNotIn("v1.9", self.console.stdout.getvalue())
+
+    def test_given_repeated_tag_flags_when_listed_then_groups_are_anded(self):
+        # arrange: no pair is both stable and rc
+        self._register_rich()
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._list(tag=["stable", "rc"])
+        self.assertIn("no versions match for 'testprog'", str(ctx.exception))
+
+    def test_given_tag_and_search_combined_when_listed_then_both_apply(self):
+        # arrange
+        self._register_rich()
+        # act: 'rc' excludes v1.9; search v1.10 keeps one row
+        code = self._list(tag=["rc"], search="v1.10")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("1. v1.10", self.console.stdout.getvalue())
+        self.assertNotIn("v1.9", self.console.stdout.getvalue())
+
+    def test_given_query_matching_nothing_when_listed_then_error(self):
+        # arrange
+        self._register_rich()
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._list(search="zzz")
+        self.assertIn("no versions match for 'testprog'", str(ctx.exception))
+
+    def test_given_no_query_when_stream_empty_then_empty_listing_not_error(self):
+        # arrange: unchanged behavior — an empty stream lists nothing
+        registry.save_config(
+            {"program": "testprog", "versions": {"url": [f"{self.base}/empty"]}}
+        )
+        # act
+        code = self._list(refresh=True)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "")
+
+    def test_given_query_when_refresh_listed_then_fresh_stream_filtered(self):
+        # arrange: --refresh is the live path; filter applies to it too
+        self._register()
+        # act
+        code = self._list(refresh=True, search="b2")
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue(), "1. b2\n")
+
+    # --- interactive bare list (TTY) ------------------------------------------
+
+    def _tty_console(self, stdin_text: str = "") -> None:
+        self.console = _TTYConsole(
+            stdin=StringIO(stdin_text), stdout=StringIO(), stderr=StringIO()
+        )
+
+    def test_given_tty_when_listed_without_program_then_picker_shows_programs(self):
+        # arrange: two programs; picker input 'q' cancels
+        self._register("testprog")
+        registry.save_config(
+            {"program": "otherprog", "versions": {"url": ["https://x/y"]}}
+        )
+        self._tty_console("q\n")
+        # act
+        code = commands.list_versions(self.console, Namespace(
+            program=None, page_size=None, refresh=False, tag=None, search=None
+        ))
+        # assert: picker printed both programs, cancel exits 0
+        self.assertEqual(code, 0)
+        out = self.console.stdout.getvalue()
+        self.assertIn("1. otherprog", out)
+        self.assertIn("2. testprog", out)
+
+    def test_given_tty_pick_when_listed_without_program_then_versions_listed(self):
+        # arrange: testprog has a seeded cache; picking it lists b2, b1
+        self._register("testprog")
+        self._list(refresh=True)  # seed via the live path
+        self._register("otherprog")  # no cache — picking it would error
+        self._tty_console("2\n")  # programs sorted: otherprog, testprog
+        # act
+        code = commands.list_versions(self.console, Namespace(
+            program=None, page_size=None, refresh=False, tag=None, search=None
+        ))
+        # assert: the picked program's cached versions
+        self.assertEqual(code, 0)
+        out = self.console.stdout.getvalue()
+        self.assertIn("cached ", out)
+        self.assertIn("1. b2", out)
+        self.assertIn("2. b1", out)
+        self.assertNotIn("otherprog  ", out.split("choice:")[-1])
+
+    def test_given_tty_pick_when_refresh_given_then_versions_step_runs(self):
+        # arrange: --refresh honored on the picked program
+        self._register("testprog")
+        self._tty_console("1\n")  # only one program
+        # act
+        code = commands.list_versions(self.console, Namespace(
+            program=None, page_size=None, refresh=True, tag=None, search=None
+        ))
+        # assert: live listing (no age line) and the cache got seeded
+        self.assertEqual(code, 0)
+        self.assertEqual(self.console.stdout.getvalue().split("choice:")[-1].strip(),
+                         "1. b2\n2. b1")
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+
+    def test_given_tty_when_no_programs_then_registration_hint(self):
+        # arrange / act
+        self._tty_console()
+        code = commands.list_versions(self.console, Namespace(
+            program=None, page_size=None, refresh=False, tag=None, search=None
+        ))
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "no programs registered; run 'ssvd register <name> <config.json>'\n",
+        )
 
 
 class UpdateTests(HomeRedirectTests):
