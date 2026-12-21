@@ -65,6 +65,23 @@ class RunScriptTests(unittest.TestCase):
             run_script("bash", "echo boom >&2; exit 3", {})
         self.assertIn("boom", str(ctx.exception))
 
+    def test_given_python_code_with_bash_use_when_run_then_syntax_error_before_running(self):
+        # arrange: the wrong-use bug — Python transform under use: bash.
+        # The sentinel proves the script never executes.
+        script = "import os\nopen(os.environ['SSVD_WORKDIR'] + '/sentinel', 'w')\nprint(open(os.environ['SSVD_WORKDIR'] + '/sentinel').read())\n"
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            run_script("bash", script, {})
+        message = str(ctx.exception)
+        self.assertIn("not valid bash", message)
+        self.assertIn("use", message)
+
+    def test_given_bash_code_with_python_use_when_run_then_syntax_error(self):
+        # arrange / act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            run_script("python", "echo hello\n", {})
+        self.assertIn("not valid python", str(ctx.exception))
+
     def test_given_unknown_use_when_run_then_error(self):
         # arrange / act / assert
         with self.assertRaises(SsvdError):

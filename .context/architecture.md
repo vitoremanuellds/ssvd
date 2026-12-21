@@ -66,7 +66,7 @@
 - Fetch bodies: files `RESULT_FILE_1..N` in the work dir + `RESULT_COUNT`; `RESULT`/`RESULT_FILE` = first body, set only when ≤100 KiB (else unset + stderr warning). stdin is never used for bodies.
 - Output: normalized pairs on stdout, one JSON object per line — `version` + `url` required; `tags`, `sha256` (bare hex), `date` optional; extra fields ignored.
 - Dedup: pairs form one stream in url order; same `version` → first occurrence wins, later duplicates dropped with a per-pair stderr warning; differing fields on dropped duplicates ignored.
-- Fail-fast: any non-zero script exit aborts with the script's stderr in `SsvdError`; no partial pair streams.
+- Fail-fast: the assembled script is parse-checked against its `use` interpreter first (`bash -n` / `python compile()` / `node --check`) — a mismatched `use` errors before any fetch runs; any non-zero script exit then aborts with the script's stderr in `SsvdError`; no partial pair streams.
 
 ## Fetch lifecycle
 1. Cached versions stream (or, with `--refresh`, the live versions step, which refreshes the cache first) → normalized pairs; select by name, 1-based newest-first index, picker (TTY) / list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), or explicit version — existing without `--force` is an error.
