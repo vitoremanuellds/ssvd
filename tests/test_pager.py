@@ -1,11 +1,10 @@
 """Tests for ssvd.pager and the pairs natural-sort helpers."""
 
-import os
 import unittest
 from io import StringIO
 
 from ssvd.console import Console
-from ssvd.pager import paginate, resolve_page_size
+from ssvd.pager import DEFAULT_PAGE_SIZE, paginate, resolve_page_size
 from ssvd.pairs import Pair, natural_key, sort_versions
 
 
@@ -33,13 +32,12 @@ class ResolvePageSizeTests(unittest.TestCase):
         # act / assert
         self.assertEqual(resolve_page_size(console, None), 0)
 
-    def test_given_none_page_size_on_tty_when_resolved_then_terminal_height(self):
+    def test_given_none_page_size_on_tty_when_resolved_then_default_page_size(self):
         # arrange
         console = _console()
         # act / assert
-        size = resolve_page_size(console, None, interactive=True,
-                                terminal_size=os.terminal_size((80, 12)))
-        self.assertEqual(size, 12)
+        self.assertEqual(resolve_page_size(console, None, interactive=True), 10)
+        self.assertEqual(DEFAULT_PAGE_SIZE, 10)
 
     def test_given_zero_page_size_on_tty_when_resolved_then_zero(self):
         # arrange
@@ -129,6 +127,19 @@ class PaginateTests(unittest.TestCase):
         result = paginate(console, _items(5), str, page_size=2, allow_select=True)
         # assert
         self.assertEqual(result, "v3")
+
+    def test_given_no_selection_when_number_entered_then_pager_cancels(self):
+        # arrange: a multi-page listing; the number ends it instead of
+        # re-printing the page
+        console = _console("2\n")
+        # act
+        result = paginate(console, _items(5), str, page_size=2)
+        # assert: stopped after the first page, no reprompt
+        self.assertIsNone(result)
+        out = console.stdout.getvalue()
+        self.assertIn("1. v5\n2. v4\n", out)
+        self.assertNotIn("3. v3", out)
+        self.assertEqual(out.count("choice: "), 1)
 
     def test_given_selection_allowed_when_number_out_of_range_then_rerequest(self):
         # arrange: out-of-range number, then q

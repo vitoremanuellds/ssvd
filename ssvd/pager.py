@@ -1,16 +1,19 @@
-"""Line-based pager for version lists — copied from ssvs, adapted to the IO seam.
+"""Line-based pager for version lists — copied from ssvs, then adapted.
 
 The ssvs helper is copied rather than redesigned (project convention: helpers
-come from ssvs, not from new design); the one adaptation is where streams come
-from: an injected ``Console`` instead of ``sys.std*`` parameters, so every
-read/write goes through the seam and tests inject fakes.
+come from ssvs, not from new design). Deliberate adaptations: streams come
+from an injected ``Console`` instead of ``sys.std*`` parameters, the default
+page size is a fixed ``DEFAULT_PAGE_SIZE`` rather than the terminal height,
+and a number in a plain (non-select) listing cancels instead of re-printing
+the page.
 """
 
-import os
-import shutil
 from typing import Any, Callable, Sequence
 
 from .console import Console
+
+#: Default page size when the caller does not pass ``--page-size``.
+DEFAULT_PAGE_SIZE = 10
 
 
 def resolve_page_size(
@@ -18,15 +21,13 @@ def resolve_page_size(
     value: int | None,
     *,
     interactive: bool | None = None,
-    terminal_size: os.terminal_size | None = None,
 ) -> int:
     """Resolve the effective page size.
 
     - A negative ``value`` always raises ``ValueError`` (rejected, TTY or not).
     - Not interactive (default: ``console.is_tty()``) -> ``0``: callers print
       everything and never prompt.
-    - ``value`` is ``None`` -> the terminal height from ``terminal_size``
-      (default ``shutil.get_terminal_size()``, fallback 20 lines).
+    - ``value`` is ``None`` -> :data:`DEFAULT_PAGE_SIZE`.
     - ``value`` is ``0`` -> ``0`` (paging off); ``value`` > 0 -> ``value``.
     """
     if value is not None and value < 0:
@@ -35,11 +36,7 @@ def resolve_page_size(
         interactive = console.is_tty()
     if not interactive:
         return 0
-    if value is None:
-        if terminal_size is None:
-            terminal_size = shutil.get_terminal_size(fallback=(80, 20))
-        return terminal_size.lines if terminal_size.lines > 0 else 20
-    return value
+    return DEFAULT_PAGE_SIZE if value is None else value
 
 
 def _hint(allow_select: bool, is_first: bool, is_last: bool) -> str:
@@ -109,7 +106,8 @@ def paginate(
       - ``p``: previous page (no-op on the first page; never wraps).
       - ``q``: stop (returns ``None``).
       - a number: selects ``items[n-1]`` when ``allow_select`` is true and ``n``
-        is in range; otherwise the current page is re-printed unchanged.
+        is in range; otherwise the pager cancels (returns ``None``, like
+        ``q``).
       - EOF or Ctrl-C: stop (returns ``None``).
 
     Returns the selected item, or ``None`` when stopped / cancelled / done —
@@ -152,11 +150,13 @@ def paginate(
                     page -= 1
             elif command == "q":
                 return None
-            elif allow_select and command.isdigit():
+            elif command.isdigit():
+                if not allow_select:
+                    return None  # a number in a pure listing cancels
                 index = int(command)
                 if 1 <= index <= total:
                     return items[index - 1]
-            # Unrecognized input (or a number without selection): the loop
-            # re-prints the current page — no state change.
+            # Unrecognized input (or an out-of-range number in selection):
+            # the loop re-prints the current page — no state change.
     except KeyboardInterrupt:
         return None

@@ -11,7 +11,7 @@
 ## ssvs conventions to mirror
 - Natural-order newest-first lists: index 1 = newest (`b5000` before `b4000`, `v1.10` before `v1.9`); `date` is displayed but never drives ordering.
 - Numbered pickers: `q`/EOF cancels with exit 1, nothing changes.
-- Terminal paging: auto-page by terminal height (ENTER next page, `p` previous, `q` stop); numbers stay global across pages.
+- Terminal paging: auto-page by a fixed default of 10 versions (ENTER next page, `p` previous, `q` stop); numbers stay global across pages. A number selects in the picker; in a plain listing a number cancels.
 - `--page-size N`: `0` prints everything, negative rejected; non-TTY prints everything, never prompts.
 - Small helpers (natural sort, pager, picker) are copied from ssvs rather than redesigned — consistency between the two CLIs is a feature; the pager's internals have since drifted (decomposed into private helpers, see decisions/0003) while behavior, API, and output format still match ssvs.
 
