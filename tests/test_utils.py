@@ -10,6 +10,28 @@ from pathlib import Path
 from ssvd import utils
 
 
+class HumanBytesTests(unittest.TestCase):
+    def test_given_small_count_when_formatted_then_bytes_without_decimal(self):
+        # arrange / act / assert
+        self.assertEqual(utils.human_bytes(0), "0 B")
+        self.assertEqual(utils.human_bytes(512), "512 B")
+
+    def test_given_kib_when_formatted_then_one_decimal(self):
+        # arrange / act / assert
+        self.assertEqual(utils.human_bytes(1024), "1.0 KiB")
+        self.assertEqual(utils.human_bytes(1536), "1.5 KiB")
+
+    def test_given_mib_and_gib_when_formatted_then_scaled(self):
+        # arrange / act / assert
+        self.assertEqual(utils.human_bytes(1048576), "1.0 MiB")
+        self.assertEqual(utils.human_bytes(5 * 1024**3), "5.0 GiB")
+
+    def test_given_huge_count_when_formatted_then_capped_at_tib(self):
+        # arrange / act / assert
+        self.assertEqual(utils.human_bytes(2 * 1024**4), "2.0 TiB")
+        self.assertEqual(utils.human_bytes(10 * 1024**5), "10240.0 TiB")
+
+
 class CoalesceTests(unittest.TestCase):
     def test_given_mixed_values_when_coalesced_then_first_truthy_wins(self):
         # arrange

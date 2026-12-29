@@ -1,6 +1,8 @@
 """Tests for ssvd.fetch — selection, download, verify (step 1), hooks, finalize."""
 
 import hashlib
+import http.server
+import threading
 import unittest
 from io import StringIO
 from pathlib import Path
@@ -68,6 +70,17 @@ class FetchTests(HomeRedirectTests):
     def _set_route(self, path: str, body: bytes):
         self.server.routes[path] = body
 
+    def _stages(self, version: str) -> str:
+        """The full non-TTY output for one finalized version (no known size)."""
+        return (
+            f"fetching {version}: download\n"
+            f"fetching {version}: verify\n"
+            f"fetching {version}: hooks/before\n"
+            f"fetching {version}: hooks/after\n"
+            f"fetching {version}: finalize\n"
+            f"fetched {version}\n"
+        )
+
     # --- selection ----------------------------------------------------------
 
     def test_given_name_when_fetched_then_version_finalized_and_line_printed(self):
@@ -76,7 +89,7 @@ class FetchTests(HomeRedirectTests):
         code = self._fetch("b1")
         # assert
         self.assertEqual(code, 0)
-        self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
+        self.assertEqual(self.console.stdout.getvalue(), self._stages("b1"))
         self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
 
     def test_given_index_when_fetched_then_newest_first_index_resolves(self):
@@ -88,7 +101,8 @@ class FetchTests(HomeRedirectTests):
         self.assertTrue((self.dest / "b2").is_dir())
         self.assertTrue((self.dest / "b1").is_dir())
         self.assertEqual(
-            self.console.stdout.getvalue(), "fetched b2\nfetched b1\n"
+            self.console.stdout.getvalue(),
+            self._stages("b2") + self._stages("b1"),
         )
 
     def test_given_index_out_of_range_when_fetched_then_error(self):
@@ -143,7 +157,9 @@ class FetchTests(HomeRedirectTests):
         code = self._fetch(fetch_all=True)
         # assert: newest-first
         self.assertEqual(code, 0)
-        self.assertEqual(self.console.stdout.getvalue(), "fetched b2\nfetched b1\n")
+        self.assertEqual(
+            self.console.stdout.getvalue(), self._stages("b2") + self._stages("b1")
+        )
         self.assertTrue((self.dest / "b1").is_dir())
         self.assertTrue((self.dest / "b2").is_dir())
 
@@ -170,7 +186,8 @@ class FetchTests(HomeRedirectTests):
         # assert: every version re-downloaded despite being present
         self.assertEqual(code, 0)
         self.assertEqual(
-            self.console.stdout.getvalue(), first_output + "fetched b2\nfetched b1\n"
+            self.console.stdout.getvalue(),
+            first_output + self._stages("b2") + self._stages("b1"),
         )
         self.assertEqual(self.server.hits["/b2"], hits_after_first["/b2"] + 1)
         self.assertEqual(self.server.hits["/b1"], hits_after_first["/b1"] + 1)
@@ -271,6 +288,20 @@ class FetchTests(HomeRedirectTests):
         self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
         self.assertFalse((parts / "b1.part").exists())
 
+    def test_given_unknown_size_when_fetched_tty_then_bytes_only_in_place(self):
+        # arrange: the fixture server sends no Content-Length; TTY console
+        console = _TTYConsole(stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+        # act
+        fetch.fetch_program(
+            console, self._config(), "prog", self.dest, version="b1", refresh=True
+        )
+        # assert: in-place download line, terminated by the verify line,
+        # no percent milestones
+        out = console.stdout.getvalue()
+        self.assertTrue(out.startswith("\rfetching b1: download"))
+        self.assertIn("\nfetching b1: verify\n", out)
+        self.assertNotIn("download 100%", out)
+
     def test_given_download_when_verified_then_tmp_cleaned_up(self):
         # arrange / act
         self._fetch("b1")
@@ -363,7 +394,11 @@ class FetchTests(HomeRedirectTests):
             self._fetch(fetch_all=True, stream="/pairs-failfast")
         self.assertTrue((self.dest / "b2").is_dir())
         self.assertFalse((self.dest / "b1").exists())
-        self.assertEqual(self.console.stdout.getvalue(), "fetched b2\n")
+        # b1's download stage line printed before its download failed
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            self._stages("b2") + "fetching b1: download\n",
+        )
 
     # --- finalize and --force --------------------------------------------------
 
@@ -481,7 +516,7 @@ class FetchTests(HomeRedirectTests):
         code = self._fetch("b1", refresh=False)
         # assert
         self.assertEqual(code, 0)
-        self.assertEqual(self.console.stdout.getvalue(), "fetched b1\n")
+        self.assertEqual(self.console.stdout.getvalue(), self._stages("b1"))
         self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
 
     def test_given_refresh_when_fetched_then_versions_cache_written(self):
@@ -504,6 +539,90 @@ class FetchTests(HomeRedirectTests):
         self.assertEqual(code, 0)
         self.assertTrue((self.dest / "b1").is_dir())
         self.assertIn("warning: could not record digest", self.console.stderr.getvalue())
+
+
+class _LengthHandler(http.server.BaseHTTPRequestHandler):
+    """Fixture handler that announces Content-Length (the shared one omits it)."""
+
+    def do_GET(self):
+        server = self.server
+        server.hits[self.path] = server.hits.get(self.path, 0) + 1
+        body = server.routes.get(self.path)
+        if body is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+#: 150 KiB — arrives in 64 KiB chunks: 40%, then 80%, then 100% milestones.
+BIG_BODY = b"x" * (150 * 1024)
+
+
+class ProgressTests(HomeRedirectTests):
+    PREFIX = "ssvd-progress-"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LengthHandler)
+        cls.server.routes = {"/big": BIG_BODY}
+        cls.server.hits = {}
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        cls.server.routes["/pairs"] = _jsonl(
+            [{"version": "b1", "url": f"{cls.base}/big"}]
+        )
+        thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        super().setUp()
+        self.dest = program_dest("prog")
+
+    def _fetch(self, console):
+        config = {"program": "prog", "versions": {"url": [f"{self.base}/pairs"]}}
+        return fetch.fetch_program(
+            console, config, "prog", self.dest, version="b1", refresh=True
+        )
+
+    def test_given_content_length_when_fetched_non_tty_then_milestone_lines(self):
+        # arrange / act
+        code = self._fetch(self.console)
+        # assert: stage lines with 40%/80%/100% milestones from 64 KiB chunks
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "fetching b1: download\n"
+            "fetching b1: download 40%\n"
+            "fetching b1: download 80%\n"
+            "fetching b1: download 100%\n"
+            "fetching b1: verify\n"
+            "fetching b1: hooks/before\n"
+            "fetching b1: hooks/after\n"
+            "fetching b1: finalize\n"
+            "fetched b1\n",
+        )
+
+    def test_given_content_length_when_fetched_tty_then_in_place_percent_line(self):
+        # arrange
+        console = _TTYConsole(stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+        # act
+        code = self._fetch(console)
+        # assert: in-place line carrying the known total; verify line ends it
+        out = console.stdout.getvalue()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("\rfetching b1: download"))
+        self.assertIn("/ 150.0 KiB)", out)
+        self.assertIn("\nfetching b1: verify\n", out)
 
 
 if __name__ == "__main__":

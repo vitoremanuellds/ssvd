@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,10 +23,11 @@ from ..console import Console
 from ..errors import SsvdError
 from ..pairs import Pair, safe_version
 from ..paths import home, parts_dir, tmp_root
-from ..utils import CHUNK_SIZE, best_effort, failed_detail
+from ..utils import CHUNK_SIZE, best_effort, failed_detail, human_bytes
 
 _TIMEOUT = 60
 _USER_AGENT = "ssvd"
+_PROGRESS_INTERVAL = 0.25  # seconds between in-place TTY progress updates
 
 
 def _fetch_one(console: Console, config: dict, program: str, pair: Pair, dest: Path, force: bool) -> None:
@@ -40,13 +42,23 @@ def _fetch_one(console: Console, config: dict, program: str, pair: Pair, dest: P
     target = dest / version
     pre_existed = target.is_dir()
     part = parts_dir(dest) / f"{version}.part"
-    _download(pair.url, part, pair.sha256, version)
+    digest = _download(console, version, pair.url, part)
+    _stage(console, version, "verify")
+    if pair.sha256 is not None and digest != pair.sha256.lower():
+        part.unlink(missing_ok=True)
+        raise SsvdError(
+            f"sha256 mismatch for '{version}' "
+            f"(expected {pair.sha256}, got {digest})"
+        )
     tmp = _new_tmp(program, version)
     try:
         shutil.move(str(part), str(tmp / part.name))
         archive = tmp / part.name
+        _stage(console, version, "hooks/before")
         _run_hooks(config, "before", program, version, pair, archive, dest, tmp)
+        _stage(console, version, "hooks/after")
         _run_hooks(config, "after", program, version, pair, archive, dest, tmp)
+        _stage(console, version, "finalize")
         dest.mkdir(parents=True, exist_ok=True)
         _finalize(tmp, target, dest, pre_existed)
         shutil.rmtree(tmp, ignore_errors=True)  # gone already if renamed in
@@ -169,32 +181,108 @@ def _move_into(src: Path, target: Path) -> None:
         shutil.move(str(src), str(target))
 
 
-def _download(url: str, part: Path, sha256: str | None, version: str) -> None:
-    """Stream ``url`` into ``part``, hashing while writing; verify sha256 after.
+def _stage(console: Console, version: str, stage: str) -> None:
+    """Announce one lifecycle stage on the console, before the phase runs."""
+    console.write(f"fetching {version}: {stage}")
 
-    An existing ``.part`` is replaced. Any failure discards the partial file.
+
+def _download(console: Console, version: str, url: str, part: Path) -> str:
+    """Stream ``url`` into ``part``, hashing while writing; return the sha256.
+
+    Announces the ``download`` stage and reports progress (see
+    :class:`_ProgressReporter`). An existing ``.part`` is replaced; any
+    failure discards the partial file. The sha256 check is the caller's
+    (the ``verify`` stage).
     """
     part.parent.mkdir(parents=True, exist_ok=True)
+    reporter = _ProgressReporter(console, version)
+    reporter.start()
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     digest = hashlib.sha256()
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
-            with part.open("wb") as out:
-                while chunk := response.read(CHUNK_SIZE):
-                    digest.update(chunk)
-                    out.write(chunk)
+            _stream(response, part, digest, reporter)
     except urllib.error.HTTPError as err:
         part.unlink(missing_ok=True)
         raise SsvdError(f"download failed: HTTP {err.code} for {url}") from err
     except (urllib.error.URLError, OSError) as err:
         part.unlink(missing_ok=True)
         raise SsvdError(f"download failed: {err}") from err
-    if sha256 is not None and digest.hexdigest() != sha256.lower():
-        part.unlink(missing_ok=True)
-        raise SsvdError(
-            f"sha256 mismatch for '{version}' "
-            f"(expected {sha256}, got {digest.hexdigest()})"
+    return digest.hexdigest()
+
+
+def _stream(response, part: Path, digest, reporter: "_ProgressReporter") -> None:
+    """Read ``response`` to the end: write + hash each chunk, feed progress."""
+    total = _content_length(response)
+    received = 0
+    with part.open("wb") as out:
+        while chunk := response.read(CHUNK_SIZE):
+            digest.update(chunk)
+            out.write(chunk)
+            received += len(chunk)
+            reporter.feed(received, total)
+
+
+def _content_length(response) -> int | None:
+    """The response's ``Content-Length`` as an int, or None when absent/bogus."""
+    header = response.headers.get("Content-Length")
+    return int(header) if header and header.isdigit() else None
+
+
+class _ProgressReporter:
+    """Download progress on the console — the only piece with mutable state.
+
+    TTY: the ``download`` stage line updates in place, throttled to
+    ``_PROGRESS_INTERVAL``, percent + sizes when the total is known and
+    bytes-only otherwise. Non-TTY: one line per completed 10% milestone
+    when the total is known, nothing otherwise.
+    """
+
+    def __init__(self, console: Console, version: str) -> None:
+        self._console = console
+        self._version = version
+        self._tty = console.is_tty()
+        self._last_update = 0.0
+        self._next_milestone = 10
+
+    def start(self) -> None:
+        """Announce the ``download`` stage — in place on a TTY, as a line else."""
+        if self._tty:
+            self._console.progress(f"fetching {self._version}: download")
+        else:
+            _stage(self._console, self._version, "download")
+
+    def feed(self, received: int, total: int | None) -> None:
+        """Report progress after ``received`` bytes; ``total`` may be unknown."""
+        if self._tty:
+            self._update_in_place(received, total)
+        elif total is not None:
+            self._update_milestone(received, total)
+
+    def _update_in_place(self, received: int, total: int | None) -> None:
+        now = time.monotonic()
+        if now - self._last_update < _PROGRESS_INTERVAL:
+            return
+        self._last_update = now
+        self._console.progress(_progress_text(self._version, received, total))
+
+    def _update_milestone(self, received: int, total: int) -> None:
+        reached = (received * 100 // total) // 10 * 10
+        if reached < self._next_milestone:
+            return
+        self._console.write(f"fetching {self._version}: download {reached}%")
+        self._next_milestone = reached + 10
+
+
+def _progress_text(version: str, received: int, total: int | None) -> str:
+    """One in-place TTY download line: percent + sizes when known, bytes-only else."""
+    if total:
+        percent = received * 100 / total
+        return (
+            f"fetching {version}: download {percent:.1f}% "
+            f"({human_bytes(received)} / {human_bytes(total)})"
         )
+    return f"fetching {version}: download {human_bytes(received)}"
 
 
 def _new_tmp(program: str, version: str) -> Path:

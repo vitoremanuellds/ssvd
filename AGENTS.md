@@ -54,7 +54,6 @@ laaw sync workflow .
 ```
 
 <!-- laaw:end -->
-
 ## Project Conventions
 
 Defaults for all ssvd work — tasks must follow these unless explicitly changed:

@@ -24,6 +24,35 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "hello\n")
         self.assertEqual(err.getvalue(), "")
 
+    def test_given_progress_when_called_then_carriage_return_line_without_newline(self):
+        # arrange
+        out = io.StringIO()
+        console = Console(stdin=io.StringIO(), stdout=out, stderr=io.StringIO())
+        # act
+        console.progress("download 42%")
+        # assert
+        self.assertEqual(out.getvalue(), "\rdownload 42%")
+
+    def test_given_open_progress_when_write_then_newline_ends_the_progress_line(self):
+        # arrange
+        out = io.StringIO()
+        console = Console(stdin=io.StringIO(), stdout=out, stderr=io.StringIO())
+        console.progress("download 42%")
+        # act
+        console.write("verify")
+        # assert
+        self.assertEqual(out.getvalue(), "\rdownload 42%\nverify\n")
+
+    def test_given_plain_writes_when_called_then_no_stray_newlines(self):
+        # arrange
+        out = io.StringIO()
+        console = Console(stdin=io.StringIO(), stdout=out, stderr=io.StringIO())
+        # act
+        console.write("one")
+        console.write("two")
+        # assert
+        self.assertEqual(out.getvalue(), "one\ntwo\n")
+
     def test_given_message_when_error_then_prefixed_line_goes_to_stderr(self):
         # arrange
         out, err = io.StringIO(), io.StringIO()

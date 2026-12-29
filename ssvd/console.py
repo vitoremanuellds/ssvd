@@ -20,6 +20,7 @@ class Console:
         self._stdin = stdin if stdin is not None else sys.stdin
         self._stdout = stdout if stdout is not None else sys.stdout
         self._stderr = stderr if stderr is not None else sys.stderr
+        self._progress_open = False
 
     @property
     def stdin(self) -> TextIO:
@@ -38,8 +39,21 @@ class Console:
         return self._stdin.isatty() and self._stdout.isatty()
 
     def write(self, message: str = "") -> None:
-        """Print one line to stdout."""
+        """Print one line to stdout, ending any open progress line first."""
+        if self._progress_open:
+            self._stdout.write("\n")
+            self._progress_open = False
         self._stdout.write(message + "\n")
+
+    def progress(self, message: str) -> None:
+        """Overwrite the current stdout line in place (carriage return, no newline).
+
+        The line stays open until the next :meth:`write` (or another
+        :meth:`progress`) — ``write`` terminates it with a newline first.
+        """
+        self._progress_open = True
+        self._stdout.write("\r" + message)
+        self._stdout.flush()
 
     def error(self, message: str) -> None:
         """Print one runtime-error line to stderr, with the ``ssvd:`` prefix."""

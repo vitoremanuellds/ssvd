@@ -15,6 +15,21 @@ from typing import TextIO
 #: Chunk size for streamed file operations (64 KiB).
 CHUNK_SIZE = 64 * 1024
 
+_HUMAN_UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
+
+
+def human_bytes(count: int) -> str:
+    """Human-readable byte size — 1024-based, one decimal above bytes.
+
+    ``512`` → ``"512 B"``, ``1536`` → ``"1.5 KiB"``, ``1048576`` → ``"1.0 MiB"``.
+    """
+    size = float(count)
+    for unit in _HUMAN_UNITS:
+        if size < 1024 or unit == _HUMAN_UNITS[-1]:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    raise AssertionError("unreachable")
+
 
 def coalesce(*values: object, default: object = None) -> object:
     """First truthy value, else ``default`` — the ``a or b or c`` idiom, named."""
