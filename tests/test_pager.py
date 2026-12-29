@@ -171,8 +171,36 @@ def _tty_console(stdin_text: str = "") -> Console:
     )
 
 
+class _EchoingStdin(_FakeTTY):
+    """A TTY stdin that echoes input (Enter included) to stdout, like a terminal."""
+
+    def __init__(self, text: str, echo_to: StringIO):
+        super().__init__(text)
+        self._echo_to = echo_to
+
+    def readline(self, *args):
+        line = super().readline(*args)
+        if line != "":
+            self._echo_to.write(line)
+        return line
+
+
 class PaginateRedrawTests(unittest.TestCase):
     """In-place redraw: page turns erase the previous cycle; stops never erase."""
+
+    def test_given_echoing_terminal_when_page_turn_then_erase_covers_every_line(self):
+        # arrange: the terminal echoes the typed input (newline included),
+        # so the prompt line is closed by the echo — not by the pager
+        out = _FakeTTY()
+        console = Console(
+            stdin=_EchoingStdin("\nq\n", out), stdout=out, stderr=StringIO()
+        )
+        # act
+        paginate(console, _items(5), str, page_size=2)
+        # assert: everything printed before the erase is exactly what the
+        # erase covers — 2 items + blank + hint + blank + echoed prompt = 6
+        head = out.getvalue().split("\x1b[6A\x1b[0J", 1)[0]
+        self.assertEqual(head.count("\n"), 6)
 
     def test_given_tty_multi_page_when_enter_then_previous_cycle_erased_first(self):
         # arrange: 5 items, 2 per page; ENTER turns to page 2

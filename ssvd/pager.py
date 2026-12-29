@@ -16,7 +16,7 @@ from .console import Console
 DEFAULT_PAGE_SIZE = 10
 
 #: Lines one page cycle prints around the items: blank, hint, blank, and
-#: the prompt line (closed by the newline `_read_command` writes after input).
+#: the prompt line (the terminal's echo of the typed input closes it).
 _CYCLE_FRAMING_LINES = 4
 
 
@@ -75,8 +75,10 @@ def _print_items(output, items, render, start, stop):
 def _read_command(console, output, hint):
     """Write the hint and prompt, then read one command line from stdin.
 
-    Returns the stripped command, or ``None`` on EOF. The prompt line is
-    closed with a newline after the input.
+    Returns the stripped command, or ``None`` on EOF. Only EOF closes the
+    dangling prompt with a newline: when input was typed, the terminal's
+    echo of the Enter already closed the line — writing another newline
+    would add a blank line the redraw accounting does not cover.
     """
     output.write("\n")
     output.write(hint + "\n")
@@ -84,8 +86,8 @@ def _read_command(console, output, hint):
     output.write("choice: ")
     output.flush()
     line = console.stdin.readline()
-    output.write("\n")  # close the prompt line after the input
-    if line == "":  # EOF
+    if line == "":  # EOF: close the dangling prompt line
+        output.write("\n")
         return None
     return line.strip()
 
