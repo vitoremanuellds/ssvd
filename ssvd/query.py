@@ -36,6 +36,25 @@ def _matches_group(pair: Pair, tokens: list[str]) -> bool:
     )
 
 
+def apply_query(
+    pairs: list[Pair],
+    tag_groups: list[list[str]] | None,
+    search: str | None,
+    program: str,
+) -> list[Pair]:
+    """Filtered stream; a query that matches nothing is an error.
+
+    Without a query the stream passes through untouched — an empty
+    stream stays an empty stream, not an error.
+    """
+    if not tag_groups and not search:
+        return pairs
+    filtered = filter_pairs(pairs, tag_groups, search)
+    if not filtered:
+        raise SsvdError(f"no versions match for '{program}'")
+    return filtered
+
+
 def filter_pairs(
     pairs: list[Pair],
     tag_groups: list[list[str]] | None = None,

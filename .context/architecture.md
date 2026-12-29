@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, program-folder registration, versions-script runner, fetch lifecycle
 - Entry points: ssvd-spec.md v1.2 (the specification, current with this wiki); ssvd/console.py for the IO seam
-- State: registration on program folders (`ssvd.toml` + `versions.*` script + optional `install.*`); pointer/copy/zip/tar.gz records; direct script runner at every call site; install scripts run in the fetch lifecycle's TMP staging
+- State: registration on program folders (`ssvd.toml` + `versions.*` script + optional `install.*`); pointer/copy/zip/tar.gz records; direct script runner at every call site; install scripts run in the fetch lifecycle's TMP staging; `list` and `fetch` share the query-filter contract (`ssvd/query.py`)
 
 ## Modules
 
@@ -20,6 +20,7 @@
 | `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `human_bytes`, `best_effort`) |
 | `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-script output contract) + `natural_key`/`sort_versions` + `safe_version`/`render_pair` |
 | `ssvd/pager.py` | line-based pager copied from ssvs (Console-adapted): global numbering, paging, optional selection |
+| `ssvd/query.py` | pure query filters shared by `list` and `fetch`: `parse_tag_groups` (OR within a comma group, AND across repeats), `filter_pairs` (case-insensitive tag/version substring matching), `apply_query` (passthrough without a query; a query matching nothing is an error) |
 | `ssvd/versions.py` | `run_versions_script(source, program, console, variables)` — the direct runner (script discovery, interpreter by extension, env = environ + manifest variables, one subprocess, `parse_pairs` + first-wins `_dedup`); the sole pair-stream seam |
 | `ssvd/registry/` | package: `manifest.py` (`ssvd.toml` via tomllib — `load_manifest`, `validate_manifest`, `validate_program_name`) + `records.py` (`{program, source, mode}` records — `save_record`, `load_record`, `source_dir`, `copy_tree`, `remove_copy`; legacy JSON-config detection) + `archives.py` (zip/tar.gz/.tgz extraction, zip-slip-safe, root-or-single-top-folder normalization) + `storage.py` (`list_programs`, `remove_config` — the config-directory helpers records share); `__init__.py` re-exports the public API |
 | `tests/` | unittest suite, one `test_*.py` per module (package-ized modules nest under `tests/test_<pkg>/` with a `support.py`), SSVD_HOME-redirect isolation; `tests/test_commands/support.py` builds hermetic program folders (`make_folder`) |
@@ -31,7 +32,7 @@
 | `update [program]` | refresh the versions cache: run the versions script live and rewrite `versions.jsonl`; no argument updates every registered program, attempting each, exit 1 if any failed |
 | `unregister <program> [--purge]` | record + cache (+ `registered/` copy in copy mode); pointer source folders are never touched; moved pointers still unregister (default dest for `--purge`); dest untouched without `--purge` |
 | `list [program] [--page-size N] [--refresh] [--tag …] [--search …]` | numbered newest-first (natural order), ✓ marks versions in dest; cached stream served offline (age line first); `--refresh` runs the versions script live; bare list → dest-based one-liners, no network (TTY: picker first) |
-| `fetch <program> [version] [--all] [--force] [--refresh]` | download + verify + finalize with stage lines `fetching <version>: download/verify/finalize` then `fetched <version>`; selection from cache, `--refresh` runs the versions script live first |
+| `fetch <program> [version] [--all] [--force] [--refresh] [--tag …] [--search …]` | download + verify + finalize with stage lines `fetching <version>: download/verify/finalize` then `fetched <version>`; selection from cache, `--refresh` runs the versions script live first; `--tag`/`--search` filter the stream before selection (shared query contract), so indices/picker/`--all` see only matches |
 | `current <program>` | version dirs present in dest, newest-first, dot-prefixed skipped |
 | `check <program> <version>` | re-hash `dest/<version>/<archive>` against the recorded digest; never touches the network |
 
@@ -48,7 +49,7 @@
 - `$SSVD_HOME/cache/<program>/versions.jsonl` — pair stream as emitted (strict JSONL, emitted order); refreshed by `ssvd update` (hard failure on write) and by `list`/`fetch --refresh` (best-effort seeding); seeded at register; served offline by default; missing/malformed → error advising `ssvd update <program>`.
 
 ## Fetch lifecycle
-1. Pairs from the versions script (`--refresh`) or the versions cache → selection: name, 1-based newest-first index, picker (TTY)/list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), explicit version.
+1. Pairs from the versions script (`--refresh`) or the versions cache → `--tag`/`--search` filter the sorted stream (`apply_query`; the cache always stores the unfiltered stream) → selection on the filtered stream: name, 1-based newest-first index, picker (TTY)/list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), explicit version.
 2. Download streamed to `<dest>/.parts/<version>.part`, sha256 while writing; mismatch/network failure discards the `.part`.
 3. The verified `.part` moves into a TMP workspace under `$SSVD_HOME/tmp`; with an install script it lands under its URL basename (last path segment, no query; `<version>.part` when the URL has none).
 4. Install: a source-folder `install.{sh,py,js}` (interpreter by extension) runs in TMP — cwd = TMP, env = environment pass-through + manifest `variables` + `PROGRAM`/`VERSION`/`DEST`/`TMP`/`ARCHIVE`/`SSVD_HOME` (`DEST` informational; the script works inside TMP only, dest belongs to finalize). Non-zero exit → `SsvdError` with the script's stderr; the `install` stage line precedes the run.

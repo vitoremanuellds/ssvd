@@ -79,6 +79,12 @@ changes):
     ssvd fetch llama.cpp-full b13525 --force   # re-download an existing one
     ssvd fetch llama.cpp-full --refresh    # live versions script + refresh cache
 
+`--tag`/`--search` filter the versions first, exactly like `list` — `--all`,
+indices, and the picker all see only the matches:
+
+    ssvd fetch llama.cpp-full --all --tag cuda    # every missing cuda build
+    ssvd fetch llama.cpp-full --search b135       # pick from b135* versions
+
 Show which versions are present in the destination:
 
     ssvd current llama.cpp-full

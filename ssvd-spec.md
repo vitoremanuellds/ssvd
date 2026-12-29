@@ -160,10 +160,13 @@ error. Success prints `found N versions`.
 
 ## 4. Download & Finalization Lifecycle
 
-`ssvd fetch <program> [version]`:
+`ssvd fetch <program> [version] [--tag G] [--search S]`:
 
 1. Pairs from the versions cache (`ssvd update`/register keep it current) or,
-   with `--refresh`, from a live versions-script run. Version selection
+   with `--refresh`, from a live versions-script run. `--tag`/`--search`
+   filter the stream (same contract as `list`) before selection — the
+   picker, the 1-based index, and `--all` all see only the matches; a
+   query matching nothing is an error. Version selection
    mirrors ssvs conventions: a version *name*, or a 1-based *index* from
    `list` (newest-first, index 1 = newest). With no version arg: an
    interactive numbered picker on a TTY (`q`/EOF cancels, nothing changes,
@@ -224,7 +227,7 @@ ssvd register [program] <path> [--copy]   # folder or zip/tar.gz; pointer or cop
 ssvd unregister <program> [--purge]       # remove record; --purge also deletes dest
 ssvd update [program]                     # refresh cached versions from the source
 ssvd list [program] [--page-size N] [--refresh] [--tag G] [--search S]
-ssvd fetch <program> [version] [--all] [--force] [--refresh]
+ssvd fetch <program> [version] [--all] [--force] [--refresh] [--tag G] [--search S]
 ssvd current <program>                    # version dirs present in dest
 ssvd check <program> <version>            # verify stored sha256 digests
 ```
@@ -250,7 +253,9 @@ Behavior notes:
   terminal, print everything, never prompt. With no program arg: dest-based
   one-liners per registered program (TTY: picker first).
 - **fetch**: as per section 4. Version accepts a name or a 1-based index from
-  `list`. With no version: interactive picker on a TTY, list-and-exit-1 on
+  `list`. `--tag`/`--search` filter the pair stream before selection (same
+  query contract as `list`), so indices and `--all` operate on the matches.
+  With no version: interactive picker on a TTY, list-and-exit-1 on
   non-TTY (same contract as ssvs `use`). Exit 0 on success; any step failure
   exits 1 with `ssvd: <message>` on stderr and leaves `dest` clean.
 - **unregister**: removes the record, the cache, and (copy mode) the

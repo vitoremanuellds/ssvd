@@ -16,6 +16,7 @@ from pathlib import Path
 from .. import cache
 from ..console import Console
 from ..pairs import sort_versions
+from ..query import apply_query
 from ..utils import best_effort
 from ..versions import run_versions_script
 
@@ -36,13 +37,18 @@ def fetch_program(
     fetch_all: bool = False,
     force: bool = False,
     refresh: bool = False,
+    tag_groups: list[list[str]] | None = None,
+    search: str | None = None,
 ) -> int:
     """Select from the cached versions stream (or live with ``refresh``),
     then fetch each selected version.
 
-    Selection mirrors ssvs ``use``: explicit name wins; an all-digit version
-    that is not a name is a 1-based newest-first index; no version → picker
-    (TTY) or list-and-fail (non-TTY); ``--all`` takes every missing version
+    ``--tag``/``--search`` filter the sorted stream before selection (the
+    :mod:`ssvd.query` contract, shared with ``list``): the picker, the
+    1-based index, and ``--all`` all see only the matches. Selection
+    mirrors ssvs ``use``: explicit name wins; an all-digit version that is
+    not a name is a 1-based newest-first index; no version → picker (TTY)
+    or list-and-fail (non-TTY); ``--all`` takes every missing version
     (``--force`` adds the existing ones). Prints one ``fetched <version>``
     line per finalized version; ``--all`` is fail-fast.
     """
@@ -56,6 +62,7 @@ def fetch_program(
         pairs = sort_versions(pairs)  # cache keeps emitted order; selection sorts
     else:
         pairs = sort_versions(cache.load_versions(program))
+    pairs = apply_query(pairs, tag_groups, search, program)
     for pair in _select(console, program, pairs, dest, version, fetch_all, force):
         _fetch_one(console, program, source, pair, dest, variables, force)
         console.write(f"fetched {pair.version}")

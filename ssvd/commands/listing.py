@@ -4,10 +4,9 @@ from argparse import Namespace
 
 from .. import cache
 from ..console import Console
-from ..errors import SsvdError
 from ..pager import paginate, resolve_page_size
 from ..pairs import Pair, natural_key, render_pair, sort_versions
-from ..query import filter_pairs, parse_tag_groups
+from ..query import apply_query, parse_tag_groups
 from ..registry import list_programs
 from ..versions import run_versions_script
 
@@ -37,25 +36,6 @@ def list_versions(console: Console, args: Namespace) -> int:
     )
 
 
-def _apply_query(
-    pairs: list[Pair],
-    tag_groups: list[list[str]],
-    search: str | None,
-    program: str,
-) -> list[Pair]:
-    """Filter a sorted stream; a query that matches nothing is an error.
-
-    Without a query the stream passes through untouched — an empty
-    stream stays an empty listing, not an error.
-    """
-    if not tag_groups and not search:
-        return pairs
-    filtered = filter_pairs(pairs, tag_groups, search)
-    if not filtered:
-        raise SsvdError(f"no versions match for '{program}'")
-    return filtered
-
-
 def _list_one(
     console: Console,
     program: str,
@@ -69,7 +49,7 @@ def _list_one(
     )
     seed_cache(console, program, pairs)  # cache the stream as emitted, raw
     pairs = sort_versions(pairs)  # sorting is display order, not cache order
-    pairs = _apply_query(pairs, tag_groups, search, program)
+    pairs = apply_query(pairs, tag_groups, search, program)
     dest = dest_for(manifest, program)
     paginate(
         console,
@@ -90,7 +70,7 @@ def _list_cached(
     """Serve the cached pair stream — no network, no versions script."""
     _, manifest = resolve_program(program)  # loud refusal when unregistered
     pairs = sort_versions(cache.load_versions(program))
-    pairs = _apply_query(pairs, tag_groups, search, program)
+    pairs = apply_query(pairs, tag_groups, search, program)
     dest = dest_for(manifest, program)
     console.write(f"cached {cache.cache_age(program)} ago")
     paginate(

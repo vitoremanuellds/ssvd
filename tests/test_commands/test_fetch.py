@@ -67,6 +67,112 @@ class FetchCommandTests(HomeRedirectTests):
         self.assertEqual(code, 1)
         self.assertIn("not registered", self.console.stderr.getvalue())
 
+    # --- query flags -----------------------------------------------------------
+
+    def _register_tagged(self) -> None:
+        from tests.test_commands.support import make_folder
+
+        folder = make_folder(
+            self.home,
+            name="tagged",
+            pairs=[
+                {"version": "b1", "url": f"{self.base}/f/b1", "tags": ["stable"]},
+                {
+                    "version": "b2",
+                    "url": f"{self.base}/f/b2",
+                    "tags": ["cuda13-portable"],
+                },
+            ],
+        )
+        registry.save_record("tagged", folder.resolve(), "pointer")
+
+    def test_given_search_query_when_fetch_all_then_only_matching_versions_fetched(self):
+        # arrange
+        self._register_tagged()
+        from ssvd import cli
+        # act
+        code = cli.main(
+            ["fetch", "tagged", "--all", "--search", "b2", "--refresh"],
+            console=self.console,
+        )
+        # assert: b2 fetched, b1 never touched
+        self.assertEqual(code, 0)
+        self.assertIn("fetched b2", self.console.stdout.getvalue())
+        self.assertNotIn("fetched b1", self.console.stdout.getvalue())
+        dest = self.home / "programs" / "tagged"
+        self.assertTrue((dest / "b2").is_dir())
+        self.assertFalse((dest / "b1").exists())
+
+    def test_given_tag_query_when_fetch_all_then_only_tagged_versions_fetched(self):
+        # arrange
+        self._register_tagged()
+        from ssvd import cli
+        # act
+        code = cli.main(
+            ["fetch", "tagged", "--all", "--tag", "cuda", "--refresh"],
+            console=self.console,
+        )
+        # assert: the tag substring 'cuda' matches cuda13-portable only
+        self.assertEqual(code, 0)
+        self.assertIn("fetched b2", self.console.stdout.getvalue())
+        self.assertFalse((self.home / "programs" / "tagged" / "b1").exists())
+
+    def test_given_filtered_stream_when_fetch_by_index_then_index_refers_to_matches(self):
+        # arrange
+        self._register_tagged()
+        from ssvd import cli
+        # act: the filtered stream is [b2], so index 1 is b2 (not b1)
+        code = cli.main(
+            ["fetch", "tagged", "1", "--tag", "cuda", "--refresh"],
+            console=self.console,
+        )
+        # assert
+        self.assertEqual(code, 0)
+        self.assertIn("fetched b2", self.console.stdout.getvalue())
+        self.assertFalse((self.home / "programs" / "tagged" / "b1").exists())
+
+    def test_given_explicit_version_filtered_out_when_fetch_then_unknown_version_error(self):
+        # arrange
+        self._register_tagged()
+        from ssvd import cli
+        # act: b1 exists but does not match the query
+        code = cli.main(
+            ["fetch", "tagged", "b1", "--tag", "cuda", "--refresh"],
+            console=self.console,
+        )
+        # assert
+        self.assertEqual(code, 1)
+        self.assertIn("unknown version 'b1'", self.console.stderr.getvalue())
+        self.assertFalse((self.home / "programs" / "tagged" / "b1").exists())
+
+    def test_given_query_matching_nothing_when_fetch_then_no_versions_match_error(self):
+        # arrange
+        self._register_tagged()
+        from ssvd import cli
+        # act
+        code = cli.main(
+            ["fetch", "tagged", "--all", "--search", "zzz", "--refresh"],
+            console=self.console,
+        )
+        # assert: same refusal message as list
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "no versions match for 'tagged'", self.console.stderr.getvalue()
+        )
+
+    def test_given_empty_tag_group_when_fetch_then_usage_style_error(self):
+        # arrange
+        self._register_tagged()
+        from ssvd import cli
+        # act: --tag with no tokens is a refusal, not a passthrough
+        code = cli.main(
+            ["fetch", "tagged", "--tag", ",,", "--refresh"],
+            console=self.console,
+        )
+        # assert
+        self.assertEqual(code, 1)
+        self.assertIn("empty --tag group", self.console.stderr.getvalue())
+
     # --- listing never shows .parts -------------------------------------------
 
     def test_given_fetched_version_when_listed_then_parts_not_shown(self):
