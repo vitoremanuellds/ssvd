@@ -1,0 +1,5 @@
+# ssvd program manifest — see docs for the full schema.
+# program is required; dest is optional (default: $SSVD_HOME/programs/<program>);
+# variables (optional) are passed through the environment to versions.py.
+
+program = "llama.cpp-unsloth"

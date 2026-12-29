@@ -1,0 +1,3 @@
+# ssvd program manifest — see docs for the full schema.
+
+program = "llama.cpp-full"
