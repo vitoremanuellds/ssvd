@@ -32,7 +32,7 @@
 | `update [program]` | refresh the versions cache: run the versions script live and rewrite `versions.jsonl`; no argument updates every registered program, attempting each, exit 1 if any failed |
 | `unregister <program> [--purge]` | record + cache (+ `registered/` copy in copy mode); pointer source folders are never touched; moved pointers still unregister (default dest for `--purge`); dest untouched without `--purge` |
 | `list [program] [--page-size N] [--refresh] [--tag …] [--search …]` | numbered newest-first (natural order), ✓ marks versions in dest; cached stream served offline (age line first); `--refresh` runs the versions script live; bare list → dest-based one-liners, no network (TTY: picker first) |
-| `fetch <program> [version] [--all] [--force] [--refresh] [--tag …] [--search …]` | download + verify + finalize with stage lines `fetching <version>: download/verify/finalize` then `fetched <version>`; selection from cache, `--refresh` runs the versions script live first; `--tag`/`--search` filter the stream before selection (shared query contract), so indices/picker/`--all` see only matches |
+| `fetch [program] [version] [--all] [--force] [--refresh] [--tag …] [--search …]` | download + verify + finalize with stage lines `fetching <version>: download/verify/finalize` then `fetched <version>`; no program arg → TTY picker over registered programs (cancel exits 0) or non-TTY list-and-exit-1; selection from cache, `--refresh` runs the versions script live first; `--tag`/`--search` filter the stream before selection (shared query contract), so indices/picker/`--all` see only matches |
 | `current <program>` | version dirs present in dest, newest-first, dot-prefixed skipped |
 | `check <program> <version>` | re-hash `dest/<version>/<archive>` against the recorded digest; never touches the network |
 
@@ -49,6 +49,7 @@
 - `$SSVD_HOME/cache/<program>/versions.jsonl` — pair stream as emitted (strict JSONL, emitted order); refreshed by `ssvd update` (hard failure on write) and by `list`/`fetch --refresh` (best-effort seeding); seeded at register; served offline by default; missing/malformed → error advising `ssvd update <program>`.
 
 ## Fetch lifecycle
+0. Program resolution: an explicit arg resolves via `resolve_program`; a missing arg opens a TTY picker over `list_programs()` (cancel exits 0 silently; non-TTY prints the numbered list then `SsvdError` `pass program for 'fetch' …`; empty registry advises `ssvd register`).
 1. Pairs from the versions script (`--refresh`) or the versions cache → `--tag`/`--search` filter the sorted stream (`apply_query`; the cache always stores the unfiltered stream) → selection on the filtered stream: name, 1-based newest-first index, picker (TTY)/list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), explicit version.
 2. Download streamed to `<dest>/.parts/<version>.part`, sha256 while writing; mismatch/network failure discards the `.part`.
 3. The verified `.part` moves into a TMP workspace under `$SSVD_HOME/tmp`; with an install script it lands under its URL basename (last path segment, no query; `<version>.part` when the URL has none).

@@ -194,6 +194,75 @@ class FetchCommandTests(HomeRedirectTests):
             "cached a few seconds ago\n1. b2\n2. b1  ✓\n",
         )
 
+    # --- program picker (no program arg) --------------------------------------
+
+    def _tty_console(self, stdin_text: str = "") -> None:
+        from tests.test_commands.support import _TTYConsole
+
+        self.console = _TTYConsole(
+            stdin=StringIO(stdin_text), stdout=StringIO(), stderr=StringIO()
+        )
+
+    def test_given_tty_pick_when_fetch_without_program_then_picked_program_fetched(self):
+        # arrange: two registered programs; '2' picks testprog (sorted first is otherprog)
+        self._register()
+        self._register("otherprog")
+        self._tty_console("2\n")
+        from ssvd import cli
+        # act: --all skips version selection entirely
+        code = cli.main(["fetch", "--all", "--refresh"], console=self.console)
+        # assert: the picked program's versions fetched; the other untouched
+        self.assertEqual(code, 0)
+        out = self.console.stdout.getvalue()
+        self.assertIn("fetched b1", out)
+        self.assertIn("fetched b2", out)
+        dest = self.home / "programs" / "testprog"
+        self.assertTrue((dest / "b1").is_dir())
+        self.assertTrue((dest / "b2").is_dir())
+        self.assertFalse((self.home / "programs" / "otherprog").exists())
+
+    def test_given_tty_cancel_when_fetch_without_program_then_exit_0_silently(self):
+        # arrange
+        self._register()
+        self._tty_console("q\n")
+        from ssvd import cli
+        # act
+        code = cli.main(["fetch"], console=self.console)
+        # assert: cancel exits 0 with no fetch and no error
+        self.assertEqual(code, 0)
+        self.assertIn("1. testprog", self.console.stdout.getvalue())
+        self.assertEqual(self.console.stderr.getvalue(), "")
+        self.assertFalse((self.home / "programs" / "testprog").exists())
+
+    def test_given_non_tty_when_fetch_without_program_then_list_printed_and_exit_1(self):
+        # arrange: default console is non-TTY (StringIO streams)
+        self._register()
+        self._register("otherprog")
+        from ssvd import cli
+        # act
+        code = cli.main(["fetch"], console=self.console)
+        # assert: numbered program list, then the usage-hint error
+        self.assertEqual(code, 1)
+        out = self.console.stdout.getvalue()
+        self.assertIn("1. otherprog", out)
+        self.assertIn("2. testprog", out)
+        self.assertIn(
+            "pass program for 'fetch' (interactive picker needs a terminal)",
+            self.console.stderr.getvalue(),
+        )
+
+    def test_given_no_programs_when_fetch_without_program_then_register_advice_exit_1(self):
+        # arrange: nothing registered
+        from ssvd import cli
+        # act
+        code = cli.main(["fetch"], console=self.console)
+        # assert
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "no programs registered; run 'ssvd register <name> <folder>'",
+            self.console.stderr.getvalue(),
+        )
+
     def test_given_fetched_version_when_listed_without_program_then_count_excludes_parts(self):
         # arrange
         self._register()

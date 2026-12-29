@@ -78,7 +78,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p = sub.add_parser("fetch", help="download and finalize a version")
-    p.add_argument("program")
+    p.add_argument(
+        "program",
+        nargs="?",
+        help="omit to pick from the registered programs (TTY)",
+    )
     p.add_argument("version", nargs="?", help="version name or 1-based list index")
     p.add_argument("--all", action="store_true", help="fetch every missing version")
     p.add_argument("--force", action="store_true", help="re-download existing ones")

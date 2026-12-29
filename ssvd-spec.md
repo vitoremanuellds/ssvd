@@ -160,8 +160,13 @@ error. Success prints `found N versions`.
 
 ## 4. Download & Finalization Lifecycle
 
-`ssvd fetch <program> [version] [--tag G] [--search S]`:
+`ssvd fetch [program] [version] [--tag G] [--search S]`:
 
+0. With no program arg: a TTY opens a numbered picker over the registered
+   programs (cancel exits 0 silently); non-TTY prints the numbered program
+   list and fails with `pass program for 'fetch'` (same contract as the
+   version picker below). Nothing registered is an error advising
+   `ssvd register`.
 1. Pairs from the versions cache (`ssvd update`/register keep it current) or,
    with `--refresh`, from a live versions-script run. `--tag`/`--search`
    filter the stream (same contract as `list`) before selection — the
@@ -227,7 +232,7 @@ ssvd register [program] <path> [--copy]   # folder or zip/tar.gz; pointer or cop
 ssvd unregister <program> [--purge]       # remove record; --purge also deletes dest
 ssvd update [program]                     # refresh cached versions from the source
 ssvd list [program] [--page-size N] [--refresh] [--tag G] [--search S]
-ssvd fetch <program> [version] [--all] [--force] [--refresh] [--tag G] [--search S]
+ssvd fetch [program] [version] [--all] [--force] [--refresh] [--tag G] [--search S]
 ssvd current <program>                    # version dirs present in dest
 ssvd check <program> <version>            # verify stored sha256 digests
 ```
@@ -252,12 +257,15 @@ Behavior notes:
   N lines, `0` prints everything, negative rejected; when stdin is not a
   terminal, print everything, never prompt. With no program arg: dest-based
   one-liners per registered program (TTY: picker first).
-- **fetch**: as per section 4. Version accepts a name or a 1-based index from
-  `list`. `--tag`/`--search` filter the pair stream before selection (same
-  query contract as `list`), so indices and `--all` operate on the matches.
-  With no version: interactive picker on a TTY, list-and-exit-1 on
-  non-TTY (same contract as ssvs `use`). Exit 0 on success; any step failure
-  exits 1 with `ssvd: <message>` on stderr and leaves `dest` clean.
+- **fetch**: as per section 4. With no program arg: TTY picker over the
+  registered programs (cancel exits 0 silently), non-TTY prints the
+  numbered program list and exits 1. Version accepts a name or a 1-based
+  index from `list`. `--tag`/`--search` filter the pair stream before
+  selection (same query contract as `list`), so indices and `--all`
+  operate on the matches. With no version: interactive picker on a TTY,
+  list-and-exit-1 on non-TTY (same contract as ssvs `use`). Exit 0 on
+  success; any step failure exits 1 with `ssvd: <message>` on stderr and
+  leaves `dest` clean.
 - **unregister**: removes the record, the cache, and (copy mode) the
   `registered/<program>/` copy; pointer sources are never touched — a moved
   pointer still unregisters (default dest for `--purge`); downloads are the

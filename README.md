@@ -64,9 +64,11 @@ the destination. The list comes from the cache (age shown first); use
     1. b13525 ✓
     2. b13524
 
-Fetch a version by name or by its 1-based index from `list`. With no version,
-ssvd prompts with a numbered picker on a terminal (`q`/EOF cancels — nothing
-changes):
+Fetch a version by name or by its 1-based index from `list`. With no
+program, a terminal opens a numbered picker over your registered programs;
+without one, the program list is printed and ssvd fails with a usage hint.
+With no version, ssvd prompts with a numbered picker on a terminal
+(`q`/EOF cancels — nothing changes):
 
     ssvd fetch llama.cpp-full b13525
     fetching b13525: download
