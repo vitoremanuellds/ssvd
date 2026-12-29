@@ -25,7 +25,9 @@
 
 - Given-When-Then with `# arrange` / `# act` / `# assert` comment-delimited blocks in every test.
 - Test method names follow the same format: `test_given_<x>_when_<y>_then_<z>`.
-- `unittest`, no pytest; one `tests/test_*.py` per module.
+- `unittest`, no pytest; one `tests/test_*.py` per module — package-ized
+  modules nest under `tests/test_<pkg>/` with a `support.py` for shared
+  scaffolding (not `test_*`, so never collected).
 - Hermetic classes needing a redirected `$SSVD_HOME` subclass
   `tests.harness.HomeRedirectTests`: `self.home` (fresh temp dir as `Path`),
   `self.console` (fake streams), `PREFIX` class attribute for the mkdtemp
@@ -41,7 +43,8 @@
 - `RESULT`/`RESULT_FILE` hold the first body, set only when ≤100 KiB (else unset + stderr warning); every body is a file `RESULT_FILE_1..N` with `RESULT_COUNT` (env vars bounded ~128 KiB on Linux).
 
 ## Testing
-- Tests mirror ssvs: one `tests/test_*.py` per module.
+- Tests mirror ssvs: one `tests/test_*.py` per module (nested test
+  packages for package-ized modules, see Code structure).
 - `SSVD_HOME` redirect keeps tests out of the real home.
 - A local `http.server` fixture stands in for remote sources.
 - Transforms are exercised with real bash/python subprocesses.

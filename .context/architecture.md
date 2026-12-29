@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5; ssvs's cli.py/config.py/versions.py for proven patterns
-- State: design settled in spec v1.2; all seven CLI commands implemented (register/update/unregister/list/fetch/current/check); digest cache backs `check`, versions cache backs `list`/`fetch` by default and is refreshed by `update`
+- State: design settled in spec v1.2; all seven CLI commands implemented (register/update/unregister/list/fetch/current/check); digest cache backs `check`, versions cache backs `list`/`fetch` by default and is refreshed by `update`; fetch prints per-stage progress lines
 
 ## Modules
 
@@ -10,21 +10,21 @@
 | `bin/ssvd` | bash launcher: repo root on `PYTHONPATH`, `exec python3 -m ssvd "$@"` |
 | `ssvd/__main__.py` | `python -m ssvd` entry, delegates to `cli.main` |
 | `ssvd/cli.py` | builds the argparse parser, dispatches to handlers, maps `SsvdError` → exit 1 |
-| `ssvd/commands.py` | one small handler per command — all seven implemented |
-| `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection |
+| `ssvd/commands/` | package: one module per command family (`register`, `update`, `listing`, `fetch`, `check`, `unregister`, `current`) + `common.py` (shared helpers: `read_config`, `seed_cache`, `dest_for`, `version_dirs`); `__init__.py` re-exports the seven handlers |
+| `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection; `progress` writes an in-place stdout line (`write` ends it first) |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root/cache-root/program-dir helpers |
-| `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: streamed download + sha256 while writing, root hooks, atomic finalize with `--force` swap-aside, best-effort digest recording); `__init__.py` holds the `fetch_program` orchestrator and re-exports it |
+| `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: stage announcements + download progress, streamed download + sha256 while writing, root hooks, atomic finalize with `--force` swap-aside, best-effort digest recording); `__init__.py` holds the `fetch_program` orchestrator and re-exports it |
 | `ssvd/cache/` | package: `digests.py` (per-version digest records `{version, sha256, archive, url}`, atomic writes — backs `check`) + `versions.py` (versions stream `versions.jsonl`, strict JSONL — backs `list`/`fetch` by default, plus the age phrase); `__init__.py` re-exports the public API and holds `remove_program` (unregister housekeeping) |
 | `ssvd/check.py` | re-hashes a stored archive against its recorded digest (chunked sha256); refuses loudly on any gap |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
-| `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `best_effort`) — domain-agnostic; no domain types, no Console import (`best_effort` takes a duck-typed console) |
+| `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `human_bytes`, `best_effort`) — domain-agnostic; no domain types, no Console import (`best_effort` takes a duck-typed console) |
 | `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-step output contract) + `natural_key`/`sort_versions` (newest-first ordering) + `safe_version`/`render_pair` (domain helpers: path-safety rule, display line) |
 | `ssvd/glue/` | package: `bash.py` / `python.py` / `js.py` mirroring the `use` values (glue template + URL-only tail each); `__init__.py` holds the `_ASSEMBLIES` table, the table-driven `assemble` (before + glue + after into one script per interpreter), and `RESULT_LIMIT` |
 | `ssvd/pager.py` | line-based pager copied from ssvs (Console-adapted): global numbering, paging, optional selection |
 | `ssvd/scripts.py` | runs the assembled script once in a subprocess (temp work dir, fail-fast) |
 | `ssvd/versions.py` | orchestrator: env assembly, dedup, `run_versions_step` (versions-block validation shared with registry) |
 | `ssvd/registry/` | package: `validation.py` (spec §3 schema checks — `validate_config`, `validate_versions_step`, `USE_VALUES`) + `storage.py` (atomic config storage + shared JSON-object reader — `save_config`, `load_config`, `read_json_object`, `remove_config`, `list_programs`); `__init__.py` re-exports the public API so all imports keep working |
-| `tests/` | unittest suite, one `test_*.py` per module, SSVD_HOME-redirect isolation |
+| `tests/` | unittest suite, one `test_*.py` per module (package-ized modules nest under `tests/test_<pkg>/` with a `support.py`), SSVD_HOME-redirect isolation |
 
 ## CLI commands
 | Command | Behavior |
@@ -33,7 +33,7 @@
 | `update [program]` | refresh the versions cache: run the versions step live and rewrite `versions.jsonl`; no argument updates every registered program, attempting each and exiting 1 if any failed; prints `updated <program>: N versions` |
 | `unregister <program> [--purge]` | config only by default (downloads are the user's) plus the program's cache dir; `--purge` also deletes dest; reports every removal |
 | `list [program] [--page-size N] [--refresh]` | numbered, newest-first (natural order); ✓ marks versions in dest; serves the cached stream with no network (age line first; missing/malformed → exit 1 advising `ssvd update`); `--refresh` runs the versions step live and refreshes the cache (ignored without a program); no program → dest-based one-liners (name + count + newest), no network |
-| `fetch <program> [version] [--all] [--force] [--refresh]` | download + verify + hooks + finalize; resolves from the cached versions stream (missing/malformed → exit 1 advising `ssvd update`); `--refresh` runs the versions step live and refreshes the cache first |
+| `fetch <program> [version] [--all] [--force] [--refresh]` | download + verify + hooks + finalize, printing a stage line per phase (`fetching <version>: download/verify/hooks/before/hooks/after/finalize`) plus download progress, then `fetched <version>`; resolves from the cached versions stream (missing/malformed → exit 1 advising `ssvd update`); `--refresh` runs the versions step live and refreshes the cache first |
 | `current <program>` | version dirs present in dest, newest-first natural order, one per line; dot-prefixed entries skipped; empty dest → nothing, exit 0 |
 | `check <program> <version>` | re-hash `dest/<version>/<archive>` against the digest recorded at fetch; `ok <version>` exit 0, mismatch exit 1; never touches the network |
 
@@ -77,6 +77,11 @@
 6. Record the verified digest: after a successful finalize, `cache/<program>/<version>.json` holds `{version, sha256, archive, url}` when the pair carried a sha256 — best-effort: a write failure warns on stderr, never fails the fetch.
 7. Failure cleanup: `.part`, `TMP`, and any run-created `dest/<version>` removed; pre-existing dest untouched. `dest/<version>` exists only when fully complete — ssvs may list it.
 8. Dot-prefixed dest entries (`.parts`, swap-aside dirs) never appear in `list`/`current` listings.
+
+## Fetch output
+- Stage lines print before each phase: `fetching <version>: download`, `: verify`, `: hooks/before`, `: hooks/after`, `: finalize`, then `fetched <version>`; a failure visibly names the phase that failed.
+- Download progress: with `Content-Length`, TTY updates the download line in place (throttled to 250 ms; `N% (got / total)` via `human_bytes`), non-TTY prints one line per completed 10% milestone; without a known size, TTY shows bytes-only in place, non-TTY nothing intermediate.
+- Progress is informational only: selection, hooks, finalize, digest recording, and exit codes are unaffected; digest recording prints nothing.
 
 ## Root hook environment
 - Env: `PROGRAM`, `VERSION`, `TAG`, `ARCHIVE`, `DEST`, `TMP`, `SSVD_HOME`.
