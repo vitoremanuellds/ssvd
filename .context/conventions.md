@@ -1,7 +1,7 @@
 ## Resume
 - Covers: implementation constraints and conventions ssvd follows, mostly mirroring ssvs
 - Entry points: ssvd-spec.md §6; ~/ssvs for the proven patterns to copy
-- State: constraints fixed by spec v1.2 and project conventions (AGENTS.md); registration now program folders (`ssvd.toml` + `versions.*` script); spec/docs rewrite pending
+- State: constraints fixed by spec v1.2 and project conventions (AGENTS.md); registration is program folders (`ssvd.toml` + `versions.*` + optional `install.*` script)
 
 ## Language and packaging
 - Python 3.12, stdlib only — no third-party dependencies.

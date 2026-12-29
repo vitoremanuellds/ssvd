@@ -1,5 +1,6 @@
 """Structural sanity for the shipped example program folders."""
 
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -41,6 +42,23 @@ class ShippedFolderTests(unittest.TestCase):
             with self.subTest(folder=folder.name):
                 script = folder / "versions.py"
                 compile(script.read_text(encoding="utf-8"), str(script), "exec")
+
+    def test_given_shipped_install_scripts_when_syntax_checked_then_ok(self):
+        # arrange
+        folders = self._folders()
+        # act / assert
+        self.assertTrue(folders)
+        for folder in folders:
+            with self.subTest(folder=folder.name):
+                shell = folder / "install.sh"
+                if shell.is_file():
+                    proc = subprocess.run(
+                        ["bash", "-n", str(shell)], capture_output=True, text=True
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                python = folder / "install.py"
+                if python.is_file():
+                    compile(python.read_text(encoding="utf-8"), str(python), "exec")
 
 
 if __name__ == "__main__":

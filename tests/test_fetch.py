@@ -223,7 +223,7 @@ class FetchTests(HomeRedirectTests):
             return {p: self.server.hits.get(p, 0) for p in ("/b1", "/b2")}
 
         hits_before = artifact_hits()
-        # act / assert: the versions step still runs live, but no artifact downloads
+        # act / assert: the versions script still runs live, but no artifact downloads
         with self.assertRaises(SsvdError) as ctx:
             self._fetch("b1")
         self.assertIn("already fetched; use --force", str(ctx.exception))

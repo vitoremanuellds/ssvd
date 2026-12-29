@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = REPO_ROOT / "bin" / "ssvd"
 
 COMMANDS = {
-    "register": ["register", "prog", "cfg.json"],
+    "register": ["register", "prog", "prog-folder"],
     "update": ["update"],
     "unregister": ["unregister", "prog"],
     "list": ["list"],

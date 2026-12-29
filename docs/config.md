@@ -1,176 +1,122 @@
-# ssvd configuration reference
+# ssvd program folders
 
-Everything about the registry config: where it lives, the full schema, the
-built-in variables, how the versions step works, and a guide for writing your
-own. For the CLI commands themselves, see the [README](../README.md).
+Everything about registering software with ssvd: what a program folder is,
+the manifest, the versions and install script contracts, pointer vs copy
+registration, and a guide for writing your own. For the CLI commands
+themselves, see the [README](../README.md).
 
-## Config file and lifecycle
+## The program folder
 
-- One JSON file per program, stored at `$SSVD_HOME/configs/<program>.json`
-  (`SSVD_HOME` defaults to `~/.ssvd` and redirects everything).
-- A config enters the registry via `ssvd register <file>`: ssvd validates the
-  schema, runs the versions step once as a smoke test, then stores it —
-  all-or-nothing, a broken config is never stored.
-- Registering a program that already exists is an error; unregister it first.
-- A `program` argument on `register` wins over the config's `program` field;
-  the stored config is rewritten to match.
-- After that the config is the source of truth: every `ssvd list <program>`
-  and `ssvd fetch` runs its versions step live.
+A program folder is a directory that ssvd reads, plus whatever else lives
+in it (ignored):
 
-## Schema
+```
+mytool/
+├── ssvd.toml        # the manifest — required
+├── versions.py      # the versions script — required (one of three names)
+└── install.sh       # the install script — optional
+```
 
-Top-level keys — anything else is rejected (typos fail loudly, first
-violation wins):
+Register it with `ssvd register mytool/` — a **pointer** record; ssvd then
+runs your scripts, never modifies your folder. `ssvd register --copy mytool/`
+(or an archive of the folder) stores a copy under `$SSVD_HOME/registered/`.
+
+Registration is all-or-nothing: ssvd validates the manifest, runs the
+versions script once as a smoke test (pairs must parse and be non-empty),
+and stores the record only after it passes — printing `found N versions`.
+
+## The manifest
+
+`ssvd.toml`, parsed with Python's stdlib `tomllib`. Three keys, anything
+else rejected with the field named:
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
-| `program` | string | yes | Program name; becomes the config file name |
-| `versions` | object | yes | The versions step — how versions are discovered |
-| `dest` | string | no | Folder receiving finalized version dirs |
-| `before` | list of strings | no | Bash hooks run before each download |
-| `after` | list of strings | no | Bash hooks run after each download |
-| `variables` | string → string map | no | Template variables for the versions step |
+| `program` | string | yes | Program name; `[\w.-]+`, no `..`. Becomes the record file name and the ssvs program name. |
+| `dest` | string | no | Folder receiving finalized version dirs (`~` expanded). Default: `$SSVD_HOME/programs/<program>`. |
+| `variables` | string → string map | no | Knobs merged into the versions-script environment. |
 
-Field rules, exactly as `register` enforces them:
+```toml
+program = "mytool"
+dest = "~/dl/mytool"
 
-- `program`: non-empty; letters, digits, underscore, dot, and dash only
-  (`[\w.-]+`); no `..`.
-- `dest`: a string; `~` is expanded. Defaults to
-  `$SSVD_HOME/programs/<program>`.
-- `before` / `after`: lists of strings; each entry is one bash command.
-- `variables`: maps strings to strings — the legal home for your knobs.
-
-### The versions step
-
-`versions` is an object with up to four keys (unknown keys rejected):
-
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `use` | string | `"bash"` | Interpreter: `bash`, `python`, or `js` |
-| `url` | list of strings | — | Source URLs to fetch |
-| `before` | list of strings | — | Code run before fetching (sets variables) |
-| `after` | list of strings | — | Code run after fetching (emits the pairs) |
-
-At least one of `url` / `after` is required; a bare-string `url` is an error
-(it must be a list). The keys give three modes:
-
-1. **url only** — the source itself returns normalized pairs; ssvd fetches
-   each url and passes the bodies straight through.
-2. **url + after** — ssvd fetches each url into a file; `after` reads those
-   files and emits pairs. The common mode for real-world APIs.
-3. **after only** — ssvd fetches nothing; `after` emits pairs from anything
-   (a local script, a mirror, hand-curated data).
-
-## Built-in variables
-
-There are three families — `{VAR}` templates in urls, the versions-step
-environment, and the root-hook environment. They do not mix: templates are
-substituted in urls only; everything else arrives as plain environment
-variables or files.
-
-### `{VAR}` templates in `url`
-
-Every `{name}` placeholder inside a `versions.url` entry resolves in this
-order:
-
-1. variables defined in the step's `before` (shell variables in bash;
-   module-level names in python; scope names in js),
-2. the config's `variables` map,
-3. built-ins: `{program}` and `{dest}`.
-
-An unresolved name is an error. Example:
-
-```json
-{
-  "versions": {
-    "url": ["https://example.com/{program}/releases.json"]
-  }
-}
+[variables]
+channel = "stable"
 ```
 
-Templates are **not** substituted anywhere else: the step's `before`/`after`
-are your code verbatim, and root hooks have their own fixed placeholders
-(below).
+## The versions script
 
-### Versions-step environment
+Fixed names — `versions.py`, `versions.js`, or `versions.sh` — with the
+interpreter taken from the extension (`python3`, `node`, `bash`). It does
+everything: fetch whatever it likes and print the version list to stdout.
 
-`before` and `after` run as one script in the `use` interpreter, with these
-variables set (plus your whole environment passed through untouched —
-authentication is your code's job, e.g. reading `GITHUB_TOKEN`):
-
-| Variable | Contents |
-|---|---|
-| `SSVD_PROGRAM` | the program name |
-| `SSVD_DEST` | the dest folder |
-| `SSVD_URLS` | the configured urls, newline-separated |
-| `SSVD_VARIABLES` | the config's `variables` map, as a JSON object |
-| `SSVD_WORKDIR` | the run's temp work dir |
-| `RESULT_FILE_1` … `RESULT_FILE_N` | paths of the fetched bodies, in url order |
-| `RESULT_COUNT` | how many bodies were fetched (`N`) |
-| `RESULT_FILE` | path of the first body |
-| `RESULT` | the first body's content inline — set only when it is ≤ 100 KiB; otherwise unset, with a stderr warning |
-
-stdin is never used for bodies. For anything larger than a page, read
-`RESULT_FILE_N` from disk.
-
-### Root-hook environment and placeholders
-
-Each root `before` / `after` entry is one bash command, run via `bash -c` in
-the per-version temp workspace, fail-fast (first failure aborts the fetch and
-cleans up):
-
-- Environment: `PROGRAM`, `VERSION`, `TAG` (the pair's first tag, or empty),
-  `ARCHIVE` (path of the verified archive), `DEST`, `TMP` (the workspace),
-  `SSVD_HOME` — plus your existing environment.
-- Placeholders substituted into the command string: `{archive}`, `{dest}`,
-  `{version}`, `{program}`, `{tmp}`.
-
-```json
-"after": [
-  "tar -xzf {archive} -C {tmp}",
-  "mkdir -p {dest}/{version}",
-  "mv {tmp}/* {dest}/{version}/"
-]
-```
-
-Root hooks are always bash, whatever `use` says.
-
-## How it works
-
-### The versions step, mechanically
-
-- ssvd assembles **one script**: `before` + fetch glue + `after` (or the
-  url-only passthrough), and runs it once in a fresh system-temp work dir
-  (removed after the run) with the `use` interpreter. Variables set in
-  `before` stay in scope for `after` and for url templating — no environment
-  diffing. (`$SSVD_HOME/tmp` is the fetch lifecycle's workspace root, not
-  this one.)
-- The fetch glue GETs each `url` (redirects followed, 60s timeout,
-  `User-Agent: ssvd`) and writes the bodies to `result_1..N` files in the
-  work dir.
-- Any non-zero script exit aborts everything, with the script's stderr
-  surfaced — no partial pair streams.
+- Runs with cwd = the folder; your whole environment passes through, plus
+  the manifest `variables`. Authentication is your script's job (read
+  `GITHUB_TOKEN` yourself).
+- Non-zero exit or unparseable stdout fails loudly with your script's stderr
+  — ssvd keeps no partial results.
+- The same `version` printed twice: first wins, later ones are dropped with
+  a warning.
 
 ### The pair output contract
 
-The step's stdout is the version list: one JSON object per line
-(JSONL). ssvd parses it strictly:
+stdout is the version list: one JSON object per line (JSONL), parsed
+strictly:
 
-- `version` — required, non-empty string.
-- `url` — required, non-empty string.
-- `tags` — optional list of strings.
-- `sha256` — optional **bare** 64-char hex (no `sha256:` prefix).
-- `date` — optional string.
-- Extra fields are ignored; blank lines are skipped; a malformed line is an
-  error.
+- `version` — required, non-empty string. It names the folder
+  (`<dest>/<version>`), so versions must be unique.
+- `url` — required, non-empty string. What `ssvd fetch` downloads.
+- `tags` — optional list of strings; displayed, filterable with `--tag`.
+- `sha256` — optional **bare** 64-char hex (no `sha256:` prefix); verified
+  at download time and recorded for `check`.
+- `date` — optional string; displayed, never drives ordering.
 
-When the same `version` appears more than once across urls, the first
-occurrence (in url order) wins; duplicates are dropped with a stderr warning.
+Extra fields are ignored; a malformed line is an error.
 
-For display, ssvd sorts pairs newest-first in natural order — `v1.10` before
-`v1.9`, `b5000` before `b4000` — so index `1` is always the newest.
+## The install script
 
-### From pairs to folders
+Optional, fixed names — `install.sh`, `install.py`, `install.js` — same
+interpreter mapping. It replaces the old post-download hooks: after the
+verified archive is staged in a temp workspace, your script runs there and
+may unpack, rearrange, or enrich whatever the fetch produces.
+
+**It works inside `$TMP` only.** `dest` belongs to ssvd: when your script
+exits 0, ssvd moves the workspace to `<dest>/<version>` — atomically, and
+only when complete.
+
+The environment passes through, plus the manifest `variables`, plus:
+
+| Variable | Contents |
+|---|---|
+| `PROGRAM` | the program name |
+| `VERSION` | the version's folder name |
+| `ARCHIVE` | path to the staged archive inside `$TMP` |
+| `DEST` | the resolved dest dir (informational — don't write to it) |
+| `TMP` | the workspace dir |
+| `SSVD_HOME` | the base dir |
+
+cwd is `$TMP`. stdout is ignored; a non-zero exit fails the fetch with your
+script's stderr, and everything the run created is cleaned up.
+
+Without an install script, the fetched archive simply lands in
+`<dest>/<version>/<archive>` as-is.
+
+## Pointer vs copy
+
+| Registration | Record | Source of truth |
+|---|---|---|
+| `ssvd register mytool/` | `mode: pointer` | your folder — edit the scripts in place, `ssvd update` picks changes up without re-registering |
+| `ssvd register --copy mytool/` | `mode: copy` | `$SSVD_HOME/registered/mytool/` |
+| `ssvd register mytool.zip` | `mode: copy` | extracted into `$SSVD_HOME/registered/mytool/` |
+
+- Archives (`.zip`, `.tar.gz`, `.tgz`) must hold the manifest at the root or
+  in a single top-level folder; members that would escape the destination
+  (absolute paths or `..`) are rejected.
+- A CLI `program` argument wins over the manifest's `program` field.
+- `unregister` removes the record, ssvd's cache, and (copy mode) the copy —
+  never your pointer folder; downloaded versions stay unless `--purge`.
+
+## From pairs to folders
 
 `ssvd fetch` takes selected pairs through the lifecycle:
 
@@ -178,14 +124,13 @@ For display, ssvd sorts pairs newest-first in natural order — `v1.10` before
    (TTY), `--all` (every version missing from dest), `--force` (re-download
    existing ones too).
 2. **Download** — streamed to `<dest>/.parts/<version>.part`, sha256 hashed
-   while writing; when the pair carried a digest, a mismatch discards the
-   partial file and fails.
+   while writing; a digest mismatch discards the partial file and fails.
 3. **Workspace** — the verified archive moves into a temp dir under
-   `$SSVD_HOME/tmp`; the root `before` hooks run there.
-4. **Root `after` hooks** run; they may produce `<dest>/<version>` themselves.
-5. **Finalize** — if `after` produced `<dest>/<version>`, it is kept;
-   otherwise the workspace becomes `<dest>/<version>`. The rename is atomic:
-   the version folder appears only when complete.
+   `$SSVD_HOME/tmp`, named by the URL's basename so scripts can switch on
+   its extension.
+4. **Install** — the optional install script runs there.
+5. **Finalize** — the workspace becomes `<dest>/<version>`; the rename is
+   atomic, so the version folder appears only when complete.
 6. **Cleanup** — on any failure everything the run created is removed; a
    pre-existing dest is never touched.
 7. **Digest record** — a successful fetch records the verified sha256 in
@@ -194,145 +139,107 @@ For display, ssvd sorts pairs newest-first in natural order — `v1.10` before
 
 ## Authoring guide
 
-Write the config, register it, iterate. `ssvd register` validates the schema
-and smoke-tests your source before storing anything, so a bad config fails
-immediately with a precise message.
+Write the folder, register it, iterate. `ssvd register` validates the
+manifest and smoke-tests your source before storing anything, so a broken
+folder fails immediately with a precise message.
 
-### 1. Pick the mode your source needs
+### 1. The minimal versions script
 
-- The source already returns pairs (JSONL per the contract above)? **url
-  only** — the config is nearly empty.
-- The source returns something else (a releases API, an HTML index)?
-  **url + after** — fetch it, then transform.
-- No URL to fetch (local mirror, hand-curated list)? **after only**.
+If you can already print pair lines, that's the whole program:
 
-### 2. url only
+```python
+#!/usr/bin/env python3
+# mytool/versions.py
+import json
 
-```json
-{
-  "program": "mytool",
-  "versions": {
-    "url": ["https://example.com/mytool/versions.jsonl"]
-  }
-}
+print(json.dumps({"version": "v1.1", "url": "https://example.com/mytool-1.1.tar.gz"}))
+print(json.dumps({"version": "v1.0", "url": "https://example.com/mytool-1.0.tar.gz"}))
 ```
 
-If `https://example.com/mytool/versions.jsonl` already prints
-`{"version": ..., "url": ...}` lines, that is the whole config:
+    ssvd register mytool mytool/
+    found 2 versions
 
-    ssvd register mytool mytool.json
-    found 12 versions
+### 2. The common case — a releases API
 
-### 3. url + after — the common mode
+Fetch, filter, emit. This shape queries the GitHub releases API and picks
+one asset per release:
 
-`before` can set variables; the glue fetches each url into `RESULT_FILE_N`;
-`after` transforms them into pairs. Here `use: python`, with `after` reading
-the first body and emitting pairs:
+```python
+#!/usr/bin/env python3
+# mytool/versions.py
+import json, os, urllib.request
 
-```json
-{
-  "program": "mytool",
-  "versions": {
-    "use": "python",
-    "url": ["https://api.example.com/v1/releases"],
-    "after": [
-      "import json, os",
-      "data = json.load(open(os.environ['RESULT_FILE_1'], encoding='utf-8'))",
-      "for release in data['releases']:",
-      "    print(json.dumps({",
-      "        'version': release['tag'],",
-      "        'url': release['asset_url'],",
-      "        'sha256': release.get('digest', '')",
-      "    }))"
-    ]
-  }
-}
+repo = os.environ.get("REPO", "acme/mytool")
+request = urllib.request.Request(
+    f"https://api.github.com/repos/{repo}/releases",
+    headers={"User-Agent": "ssvd"},
+)
+with urllib.request.urlopen(request, timeout=30) as r:
+    releases = json.load(r)
+
+for release in releases:
+    if release.get("draft"):
+        continue
+    for asset in release["assets"]:
+        if asset["name"].startswith("mytool-linux-x64"):
+            digest = asset.get("digest", "")
+            print(json.dumps({
+                "version": release["tag_name"],
+                "url": asset["browser_download_url"],
+                "sha256": digest.removeprefix("sha256:"),
+                "date": release.get("published_at"),
+            }))
+            break
 ```
 
-The whole thing — `before`, glue, `after` — is one script in one process, so
-anything `before` defines stays in scope for `after`.
+With `REPO` in the manifest's `variables`, the knob is editable without
+touching the script:
 
-### 4. after only
-
-No `url` key at all; `after` emits the pairs from whatever it has:
-
-```json
-{
-  "program": "mytool",
-  "versions": {
-    "use": "bash",
-    "after": [
-      "ls /mnt/mirror/mytool | grep -E '^v[0-9]' | while read -r v; do",
-      "  printf '{\"version\": \"%s\", \"url\": \"file:///mnt/mirror/mytool/%s\"}\\n' \"$v\" \"$v\"",
-      "done"
-    ]
-  }
-}
+```toml
+[variables]
+REPO = "acme/mytool"
 ```
 
-### 5. Add knobs with `variables`
+### 3. Unpack downloads with an install script
 
-`variables` is the schema-legal place for tunables — read them in `after`
-via `SSVD_VARIABLES`, or reference them as `{name}` in urls:
+When the archive isn't what you want in `<dest>/<version>` — you want its
+contents — add an install script:
 
-```json
-{
-  "versions": {
-    "url": ["https://example.com/{program}/{asset}/releases.json"]
-  },
-  "variables": { "asset": "ubuntu-x64" }
-}
+```bash
+#!/usr/bin/env bash
+# mytool/install.sh
+set -euo pipefail
+
+case "$ARCHIVE" in
+  *.zip) unzip -q "$ARCHIVE" -d "$TMP" ;;
+  *.tar.gz) tar -xzf "$ARCHIVE" -C "$TMP" ;;
+  *) echo "install: unknown archive format: $ARCHIVE" >&2; exit 1 ;;
+esac
 ```
 
-### 6. Post-process downloads with root hooks
+The unpacked contents — plus the archive itself — land in
+`<dest>/<version>`; `ssvd check` can still re-verify the stored copy.
 
-Root `before`/`after` run per fetched version, in bash, in a workspace that
-holds the verified archive at `{archive}` — the place to unpack, install, or
-rearrange what a fetch produces:
+### The worked examples: `examples/`
 
-```json
-{
-  "before": ["mkdir -p {dest}"],
-  "after": [
-    "tar -xzf {archive} -C {tmp}",
-    "mkdir -p {dest}/{version}",
-    "mv {tmp}/* {dest}/{version}/"
-  ]
-}
-```
-
-If no hook produces `<dest>/<version>`, ssvd promotes the workspace itself —
-hooks are for when the default (archive as-is) is not what you want.
-
-### The worked example: `examples/llama.cpp.json`
-
-The shipped example ties every piece together:
-
-- `versions.url` — the GitHub releases API.
-- `versions.after` (python) — reads `RESULT_FILE_1`, picks one asset per
-  release by name prefix, passes `sha256` (stripped of its `sha256:` prefix)
-  and `date` through.
-- `variables.asset` — the platform knob (`ubuntu-x64`, `macos-arm64`, ...);
-  the `after` code reads it from `SSVD_VARIABLES`.
-- Root `before` — `mkdir -p {dest}` so the dest exists.
-- Root `after` — unpacks the tarball into `{dest}/{version}` and moves the
-  archive inside it, so `ssvd check` can re-verify the stored copy.
-
-Two sibling examples go further — `examples/llama.cpp-full.json` and
-`examples/llama.cpp-unsloth.json` emit one pair per asset. Since versions
-must be unique, they compose each version from the release tag plus the
-asset's platform tokens; see [examples/README.md](examples/README.md).
+The shipped examples implement all of the above against real sources —
+`examples/llama.cpp-full` (every ggml-org llama.cpp build, one pair per
+asset) and `examples/llama.cpp-unsloth` (the unslothai prebuilds). Since
+versions must be unique, they compose each version from the release tag
+plus the asset's platform tokens — see
+[examples/README.md](../examples/README.md).
 
 ### Pitfalls
 
-- `url` must be a **list** — a bare string is rejected.
 - `sha256` in pairs is bare 64-char hex; strip prefixes like `sha256:` in
-  your `after` code.
-- Unknown keys are rejected anywhere in the config — a typo fails loudly
-  rather than being ignored.
-- An unresolved `{name}` in a url is an error naming the variable.
-- `RESULT` is only set for bodies ≤ 100 KiB — read `RESULT_FILE_N` from disk
-  for anything larger.
-- Root hooks are always bash, regardless of `use`.
-- Your environment passes into the versions step untouched — ssvd never
-  injects or strips credentials; authenticate in your own code.
+  your script.
+- Versions name the dest folder — duplicates are dropped (first wins), and
+  `..` or slashes are rejected.
+- The install script must not write to `$DEST`; ssvd owns the move into
+  dest, and anything outside `$TMP` at cleanup is discarded.
+- Unknown manifest keys are rejected — a typo fails loudly rather than
+  being ignored.
+- Your environment passes into both scripts untouched — ssvd never injects
+  or strips credentials; authenticate in your own code.
+- GitHub's unauthenticated API is 60 requests/hour per IP; a `GITHUB_TOKEN`
+  header in your script lifts it.

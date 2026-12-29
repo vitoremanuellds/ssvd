@@ -1,4 +1,4 @@
-"""Normalized version pairs — the versions step's output contract."""
+"""Normalized version pairs — the versions script's output contract."""
 
 import json
 import re

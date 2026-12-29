@@ -44,13 +44,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--copy",
         action="store_true",
-        help="copy the folder into $SSVD_HOME instead of linking it",
+        help="copy the folder into $SSVD_HOME instead of a pointer record",
     )
 
     p = sub.add_parser("update", help="refresh cached versions from the source")
     p.add_argument("program", nargs="?", help="omit to update every registered program")
 
-    p = sub.add_parser("unregister", help="remove a program's config")
+    p = sub.add_parser("unregister", help="remove a program's registration record")
     p.add_argument("program")
     p.add_argument(
         "--purge", action="store_true", help="also delete the destination folder"
@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--refresh",
         action="store_true",
-        help="run the versions step live and refresh the cache (default: use the cache)",
+        help="run the versions script live and refresh the cache (default: use the cache)",
     )
     p.add_argument(
         "--tag",
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--refresh",
         action="store_true",
-        help="run the versions step live and refresh the cache (default: use the cache)",
+        help="run the versions script live and refresh the cache (default: use the cache)",
     )
 
     p = sub.add_parser("current", help="show versions present in the destination")

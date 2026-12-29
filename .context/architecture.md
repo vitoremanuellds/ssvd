@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, program-folder registration, versions-script runner, fetch lifecycle
-- Entry points: ssvd-spec.md §3–§5 (stale in part — rewrite pending); supertask notes under the LAAW tasks tree
-- State: registration redesigned onto program folders (`ssvd.toml` + `versions.*` script); pointer/copy/zip/tar.gz records; direct script runner at every call site; the glue layer is gone; optional install scripts run in the fetch lifecycle's TMP staging
+- Entry points: ssvd-spec.md v1.2 (the specification, current with this wiki); ssvd/console.py for the IO seam
+- State: registration on program folders (`ssvd.toml` + `versions.*` script + optional `install.*`); pointer/copy/zip/tar.gz records; direct script runner at every call site; install scripts run in the fetch lifecycle's TMP staging
 
 ## Modules
 

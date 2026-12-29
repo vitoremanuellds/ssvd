@@ -1,7 +1,7 @@
 """``check`` — re-verify a stored archive against its recorded digest.
 
 The digest recorded at fetch time (``ssvd.cache``) is the only source of
-truth: ``check`` never runs the versions step, so it never touches the network
+truth: ``check`` never runs the versions script, so it never touches the network
 or user code. The archive is hashed in chunks — version dirs can be large.
 """
 
