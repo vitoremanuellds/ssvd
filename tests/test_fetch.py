@@ -1,7 +1,9 @@
-"""Tests for ssvd.fetch — selection, download, verify, finalize."""
+"""Tests for ssvd.fetch — selection, download, verify, install, finalize."""
 
 import hashlib
 import http.server
+import io
+import tarfile
 import threading
 import unittest
 from io import StringIO
@@ -10,6 +12,7 @@ from unittest import mock
 
 from ssvd import cache, fetch
 from ssvd.console import Console
+from ssvd.fetch.lifecycle import _archive_name
 from ssvd.pairs import Pair
 from ssvd.errors import SsvdError
 from ssvd.paths import program_dest, tmp_root
@@ -570,6 +573,229 @@ class ProgressTests(HomeRedirectTests):
         self.assertTrue(out.startswith("\rfetching b1: download"))
         self.assertIn("/ 150.0 KiB)", out)
         self.assertIn("\nfetching b1: verify\n", out)
+
+
+def _tar_gz_bytes() -> bytes:
+    """A real tar.gz with one file, so install scripts can extract for real."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("app/file.txt")
+        info.size = len(b"installed\n")
+        tar.addfile(info, io.BytesIO(b"installed\n"))
+    return buf.getvalue()
+
+
+class InstallScriptTests(HomeRedirectTests):
+    """The install phase: the folder's optional install.{sh,py,js} script."""
+
+    PREFIX = "ssvd-install-"
+    BODY = _tar_gz_bytes()
+    SHA = hashlib.sha256(BODY).hexdigest()
+
+    #: the fixture's versions script: echoes the per-test pair stream
+    _SCRIPT = (
+        'import os, urllib.request\n'
+        'with urllib.request.urlopen(os.environ["PAIRS_URL"], timeout=30) as r:\n'
+        '    print(r.read().decode())\n'
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server, cls.base = start_server({"/dl/app-b1.tar.gz": cls.BODY})
+
+    @classmethod
+    def tearDownClass(cls):
+        stop_server(cls.server)
+
+    def setUp(self):
+        super().setUp()
+        self.dest = program_dest("prog")
+
+    def _archive_url(self) -> str:
+        return f"{self.base}/dl/app-b1.tar.gz"
+
+    def _fetch(
+        self,
+        url: str | None = None,
+        install_name: str | None = None,
+        install_body: str = "",
+        variables: dict | None = None,
+        force: bool = False,
+    ) -> int:
+        folder = self.home / "source"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "versions.py").write_text(self._SCRIPT)
+        if install_name is not None:
+            (folder / install_name).write_text(install_body)
+        self.server.routes["/pairs"] = _jsonl(
+            [
+                {
+                    "version": "b1",
+                    "url": self._archive_url() if url is None else url,
+                    "sha256": self.SHA,
+                }
+            ]
+        )
+        return fetch.fetch_program(
+            self.console,
+            "prog",
+            folder,
+            self.dest,
+            {"PAIRS_URL": f"{self.base}/pairs", **(variables or {})},
+            version="b1",
+            refresh=True,
+            force=force,
+        )
+
+    # --- the phase runs -----------------------------------------------------
+
+    def test_given_bash_install_script_when_fetched_then_stage_line_announced(self):
+        # arrange
+        body = 'echo marker > "$TMP/marker.txt"\n'
+        # act
+        code = self._fetch(install_name="install.sh", install_body=body)
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.console.stdout.getvalue(),
+            "fetching b1: download\n"
+            "fetching b1: verify\n"
+            "fetching b1: install\n"
+            "fetching b1: finalize\n"
+            "fetched b1\n",
+        )
+
+    def test_given_bash_install_script_when_fetched_then_tmp_join_archive_in_dest(self):
+        # arrange
+        body = 'echo marker > "$TMP/marker.txt"\n'
+        # act
+        self._fetch(install_name="install.sh", install_body=body)
+        # assert: the script's TMP work + the staged archive are dest/<version>
+        self.assertEqual((self.dest / "b1" / "marker.txt").read_text(), "marker\n")
+        self.assertEqual((self.dest / "b1" / "app-b1.tar.gz").read_bytes(), self.BODY)
+        self.assertEqual(sorted(p.name for p in (self.dest / "b1").iterdir()),
+                         ["app-b1.tar.gz", "marker.txt"])
+        self.assertFalse((self.dest / ".parts" / "b1.part").exists())
+        self.assertFalse(any(tmp_root().iterdir()))  # TMP workspace gone
+
+    def test_given_python_install_script_when_fetched_then_runs_in_tmp(self):
+        # arrange: cwd is TMP — a relative write lands beside the archive
+        body = 'open("py-marker.txt", "w").write("py")\n'
+        # act
+        self._fetch(install_name="install.py", install_body=body)
+        # assert
+        self.assertEqual((self.dest / "b1" / "py-marker.txt").read_text(), "py")
+
+    def test_given_js_install_script_when_fetched_then_runs_in_tmp(self):
+        # arrange
+        body = 'require("fs").writeFileSync("js-marker.txt", "js");\n'
+        # act
+        self._fetch(install_name="install.js", install_body=body)
+        # assert
+        self.assertEqual((self.dest / "b1" / "js-marker.txt").read_text(), "js")
+
+    # --- the environment contract -------------------------------------------
+
+    def test_given_install_env_when_run_then_contract_vars_visible(self):
+        # arrange
+        body = (
+            "{\n"
+            '  echo "PROGRAM=$PROGRAM"\n'
+            '  echo "VERSION=$VERSION"\n'
+            '  echo "MYVAR=$MYVAR"\n'
+            '  echo "ARCHIVE=$(basename \"$ARCHIVE\")"\n'
+            '  echo "SSVD_HOME=$SSVD_HOME"\n'
+            '  echo "DEST=$DEST"\n'
+            '  test -d "$TMP" && echo "TMP=dir"\n'
+            '} > "$TMP/env.txt"\n'
+        )
+        # act
+        self._fetch(
+            install_name="install.sh",
+            install_body=body,
+            variables={"MYVAR": "acme"},
+        )
+        # assert
+        env = (self.dest / "b1" / "env.txt").read_text()
+        self.assertIn("PROGRAM=prog\n", env)
+        self.assertIn("VERSION=b1\n", env)
+        self.assertIn("MYVAR=acme\n", env)
+        self.assertIn("ARCHIVE=app-b1.tar.gz\n", env)
+        self.assertIn(f"SSVD_HOME={self.home}\n", env)
+        self.assertIn(f"DEST={self.dest}\n", env)
+        self.assertIn("TMP=dir\n", env)
+
+    # --- archive staging ------------------------------------------------------
+
+    def test_given_url_with_query_when_staged_then_basename_kept(self):
+        # arrange: the fixture handler routes on the full path, query included
+        url = self._archive_url() + "?token=x"
+        self.server.routes["/dl/app-b1.tar.gz?token=x"] = self.BODY
+        # act
+        self._fetch(url=url, install_name="install.sh", install_body=":")
+        # assert: the query drops, the archive keeps its real name
+        self.assertTrue((self.dest / "b1" / "app-b1.tar.gz").is_file())
+
+    def test_given_url_without_basename_when_staged_then_part_name_fallback(self):
+        # arrange
+        self.server.routes["/dl/"] = self.BODY
+        # act
+        self._fetch(
+            url=f"{self.base}/dl/", install_name="install.sh", install_body=":"
+        )
+        # assert
+        self.assertTrue((self.dest / "b1" / "b1.part").is_file())
+
+    def test_given_various_urls_when_archive_name_then_sanitized_basename(self):
+        # arrange / act / assert
+        self.assertEqual(_archive_name("http://x/a.tar.gz?t=1", "b1"), "a.tar.gz")
+        self.assertEqual(_archive_name("http://x/", "b1"), "b1.part")
+        self.assertEqual(_archive_name("http://x/..", "b1"), "b1.part")
+
+    # --- failure and --force ---------------------------------------------------
+
+    def test_given_failing_install_script_when_fetched_then_error_and_dest_clean(self):
+        # arrange
+        body = 'echo kaboom >&2\nexit 3\n'
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._fetch(install_name="install.sh", install_body=body)
+        self.assertIn("kaboom", str(ctx.exception))
+        self.assertIn("install script failed", str(ctx.exception))
+        self.assertFalse((self.dest / "b1").exists())
+        self.assertFalse(any(tmp_root().iterdir()))
+
+    def test_given_force_with_install_script_when_fetched_then_old_dir_replaced(self):
+        # arrange
+        (self.dest / "b1").mkdir(parents=True)
+        (self.dest / "b1" / "old.txt").write_text("old")
+        # act
+        self._fetch(install_name="install.sh", install_body=":", force=True)
+        # assert
+        self.assertFalse((self.dest / "b1" / "old.txt").exists())
+        self.assertTrue((self.dest / "b1" / "app-b1.tar.gz").is_file())
+
+    def test_given_force_failing_install_when_fetched_then_old_dir_restored(self):
+        # arrange
+        (self.dest / "b1").mkdir(parents=True)
+        (self.dest / "b1" / "old.txt").write_text("old")
+        body = 'echo kaboom >&2\nexit 3\n'
+        # act / assert
+        with self.assertRaises(SsvdError):
+            self._fetch(install_name="install.sh", install_body=body, force=True)
+        self.assertEqual((self.dest / "b1" / "old.txt").read_text(), "old")
+
+    # --- digest ---------------------------------------------------------------
+
+    def test_given_sha_in_pair_when_fetched_with_install_then_digest_names_staged_archive(self):
+        # arrange
+        body = 'rm -f "$ARCHIVE"\n'  # the script consumes the archive
+        # act
+        self._fetch(install_name="install.sh", install_body=body)
+        # assert: the record keeps the staged name; check stays loud later
+        record = cache.load_digest("prog", "b1")
+        self.assertEqual(record["archive"], "app-b1.tar.gz")
+        self.assertFalse((self.dest / "b1" / "app-b1.tar.gz").exists())
 
 
 if __name__ == "__main__":

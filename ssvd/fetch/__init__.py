@@ -1,8 +1,9 @@
-"""Fetch lifecycle: selection, download, verify, hooks, finalize (spec §4).
+"""Fetch lifecycle: selection, download, verify, install, finalize (spec §4).
 
 One program at a time: resolve the version(s), stream each download into
-``<dest>/.parts``, verify sha256 while writing, then finalize atomically into
-``<dest>/<version>``. ``dest/<version>`` appears only when complete. Verified
+``<dest>/.parts``, verify sha256 while writing, run the folder's optional
+install script in TMP, then finalize atomically into ``<dest>/<version>``.
+``dest/<version>`` appears only when complete. Verified
 digests are recorded in the per-version cache (``ssvd.cache``) for ``check``.
 
 Selection lives in :mod:`ssvd.fetch.selection`, the per-version run in
@@ -56,6 +57,6 @@ def fetch_program(
     else:
         pairs = sort_versions(cache.load_versions(program))
     for pair in _select(console, program, pairs, dest, version, fetch_all, force):
-        _fetch_one(console, program, pair, dest, force)
+        _fetch_one(console, program, source, pair, dest, variables, force)
         console.write(f"fetched {pair.version}")
     return 0

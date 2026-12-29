@@ -1,19 +1,22 @@
-"""Per-version fetch lifecycle: download, verify, hooks, finalize.
+"""Per-version fetch lifecycle: download, verify, install, finalize.
 
 Each selected pair streams its download into ``<dest>/.parts`` with sha256
-hashed while writing, runs the root hooks in a temp workspace, then
-finalizes atomically into ``<dest>/<version>`` (appears only when complete);
-the verified digest is recorded best-effort in the per-version cache.
-Selection lives in :mod:`ssvd.fetch.selection`.
+hashed while writing, stages the verified archive in a temp workspace (where
+an optional install script may unpack or enrich it), then finalizes atomically
+into ``<dest>/<version>`` (appears only when complete); the verified digest
+is recorded best-effort in the per-version cache. Selection lives in
+:mod:`ssvd.fetch.selection`.
 """
 
 import errno
 import hashlib
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -21,21 +24,37 @@ from .. import cache
 from ..console import Console
 from ..errors import SsvdError
 from ..pairs import Pair, safe_version
-from ..paths import parts_dir, tmp_root
-from ..utils import CHUNK_SIZE, best_effort, human_bytes
+from ..paths import home, parts_dir, tmp_root
+from ..utils import CHUNK_SIZE, best_effort, failed_detail, human_bytes
 
 _TIMEOUT = 60
 _USER_AGENT = "ssvd"
 _PROGRESS_INTERVAL = 0.25  # seconds between in-place TTY progress updates
 
+#: The fixed install-script names, and the interpreter each runs under.
+_INSTALL_SCRIPTS = {
+    "install.py": "python3",
+    "install.js": "node",
+    "install.sh": "bash",
+}
 
-def _fetch_one(console: Console, program: str, pair: Pair, dest: Path, force: bool) -> None:
-    """Download, verify, stage in TMP, finalize.
+
+def _fetch_one(
+    console: Console,
+    program: str,
+    source: Path,
+    pair: Pair,
+    dest: Path,
+    variables: dict | None,
+    force: bool,
+) -> None:
+    """Download, verify, stage in TMP, install, finalize.
 
     dest stays clean on any failure: the `.part`, the TMP workspace, and any
     ``dest/<version>`` created during the run are removed; a pre-existing
-    dest dir (the --force case) is left untouched. The install-script phase
-    lands here in a later subtask; until then TMP is pure staging.
+    dest dir (the --force case) is left untouched. When the source folder
+    carries an install script it runs in TMP with the archive staged under
+    its URL basename; dest itself belongs to finalize alone.
     """
     version = pair.version
     safe_version(version)
@@ -51,8 +70,13 @@ def _fetch_one(console: Console, program: str, pair: Pair, dest: Path, force: bo
             f"(expected {pair.sha256}, got {digest})"
         )
     tmp = _new_tmp(program, version)
+    install = _find_install_script(source)
+    staged = part.name if install is None else _archive_name(pair.url, version)
     try:
-        shutil.move(str(part), str(tmp / part.name))
+        shutil.move(str(part), str(tmp / staged))
+        if install is not None:
+            _stage(console, version, "install")
+            _run_install(install, tmp, staged, dest, program, version, variables)
         _stage(console, version, "finalize")
         dest.mkdir(parents=True, exist_ok=True)
         _finalize(tmp, target, dest, pre_existed)
@@ -64,7 +88,76 @@ def _fetch_one(console: Console, program: str, pair: Pair, dest: Path, force: bo
             shutil.rmtree(target, ignore_errors=True)
         raise
     if pair.sha256 is not None:
-        _record_digest(console, program, pair, part.name)
+        _record_digest(console, program, pair, staged)
+
+
+def _find_install_script(source: Path) -> tuple[str, Path] | None:
+    """The folder's install script as ``(interpreter, path)``, or None.
+
+    Fixed names ``install.py``/``install.js``/``install.sh``, interpreter by
+    extension — the same discovery shape as the versions scripts.
+    """
+    source = source.resolve()
+    for name, interpreter in _INSTALL_SCRIPTS.items():
+        if (source / name).is_file():
+            return interpreter, source / name
+    return None
+
+
+def _run_install(
+    install: tuple[str, Path],
+    tmp: Path,
+    staged: str,
+    dest: Path,
+    program: str,
+    version: str,
+    variables: dict | None,
+) -> None:
+    """Run the install script in TMP; non-zero exit fails with its stderr.
+
+    Environment passes through plus the manifest ``variables`` plus the
+    ssvd contract: ``PROGRAM``, ``VERSION``, ``DEST``, ``TMP``, ``ARCHIVE``
+    (the staged archive's path), ``SSVD_HOME``. ``DEST`` is information
+    only — the script works inside TMP; finalize owns dest. stdout is
+    ignored.
+    """
+    interpreter, script = install
+    env = {
+        **os.environ,
+        **(variables or {}),
+        "PROGRAM": program,
+        "VERSION": version,
+        "DEST": str(dest),
+        "TMP": str(tmp),
+        "ARCHIVE": str(tmp / staged),
+        "SSVD_HOME": str(home()),
+    }
+    proc = subprocess.run(
+        [interpreter, str(script)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=str(tmp),
+    )
+    if proc.returncode != 0:
+        raise SsvdError(
+            f"install script failed for '{program}/{version}': {failed_detail(proc)}"
+        )
+
+
+def _archive_name(url: str, version: str) -> str:
+    """The staged archive's name: the URL's basename, else ``<version>.part``.
+
+    Install scripts switch on the archive's extension, so the staged copy
+    carries a real name; a URL without a basename (or only ``.``/``..``)
+    falls back to the ``.part`` name. The last path segment is taken
+    directly — ``Path`` would drop trailing slashes and report the
+    directory's own name.
+    """
+    tail = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
+    if not tail or tail in (".", ".."):
+        return f"{version}.part"
+    return tail
 
 
 def _record_digest(console: Console, program: str, pair: Pair, archive_name: str) -> None:
@@ -90,15 +183,13 @@ def _record_digest(console: Console, program: str, pair: Pair, archive_name: str
 def _finalize(tmp: Path, target: Path, dest: Path, pre_existed: bool) -> None:
     """Make ``dest/<version>`` complete and atomic.
 
-    ``after`` produced ``target`` itself → keep it, TMP is discarded by the
-    caller. Otherwise TMP becomes ``target`` (rename; ``shutil.move`` on
-    cross-device). With ``--force`` over a pre-existing dir the old dir is
-    swapped aside only at this point — any failure restores it untouched.
+    TMP becomes ``target`` (rename; ``shutil.move`` on cross-device). With
+    ``--force`` over a pre-existing dir the old dir is swapped aside only
+    at this point — any failure restores it untouched. finalize alone
+    writes dest: the install script works inside TMP only.
     """
     if pre_existed:
         return _swap_aside(tmp, target, dest)
-    if target.is_dir():
-        return  # `after` produced it; the caller discards TMP
     _move_into(tmp, target)
 
 

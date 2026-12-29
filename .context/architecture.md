@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, program-folder registration, versions-script runner, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5 (stale in part — rewrite pending); supertask notes under the LAAW tasks tree
-- State: registration redesigned onto program folders (`ssvd.toml` + `versions.*` script); pointer/copy/zip/tar.gz records; direct script runner at every call site; the glue layer is gone; install script for the fetch lifecycle still pending
+- State: registration redesigned onto program folders (`ssvd.toml` + `versions.*` script); pointer/copy/zip/tar.gz records; direct script runner at every call site; the glue layer is gone; optional install scripts run in the fetch lifecycle's TMP staging
 
 ## Modules
 
@@ -13,7 +13,7 @@
 | `ssvd/commands/` | package: one module per command family (`register`, `update`, `listing`, `fetch`, `check`, `unregister`, `current`) + `common.py` (`resolve_program`, `dest_for`, `seed_cache`, `version_dirs`); `__init__.py` re-exports the seven handlers |
 | `ssvd/console.py` | `Console` — sole owner of stdin/stdout/stderr and TTY detection; `progress` writes an in-place stdout line (`write` ends it first) |
 | `ssvd/paths.py` | `$SSVD_HOME` (else `~/.ssvd`) rooted paths, `~`-expansion, `.parts`/tmp-root/cache-root/program-dir/`registered/`-root helpers |
-| `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: stage announcements + download progress, streamed download + sha256 while writing, TMP staging, atomic finalize with `--force` swap-aside, best-effort digest recording — root hooks deleted; the install script slots into TMP staging); `__init__.py` holds the `fetch_program(console, program, source, dest, variables, …)` orchestrator |
+| `ssvd/fetch/` | package: `selection.py` (version resolution: name/index, TTY picker or list-and-fail, `--all`/`--force` missing-only) + `lifecycle.py` (per-version run: stage announcements + download progress, streamed download + sha256 while writing, TMP staging, optional install script in TMP, atomic finalize with `--force` swap-aside, best-effort digest recording); `__init__.py` holds the `fetch_program(console, program, source, dest, variables, …)` orchestrator |
 | `ssvd/cache/` | package: `digests.py` (per-version digest records, atomic — backs `check`) + `versions.py` (versions stream `versions.jsonl`, strict JSONL — backs `list`/`fetch` by default, plus the age phrase); `__init__.py` re-exports the public API and holds `remove_program` |
 | `ssvd/check.py` | re-hashes a stored archive against its recorded digest (chunked sha256) |
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
@@ -50,10 +50,11 @@
 ## Fetch lifecycle
 1. Pairs from the versions script (`--refresh`) or the versions cache → selection: name, 1-based newest-first index, picker (TTY)/list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), explicit version.
 2. Download streamed to `<dest>/.parts/<version>.part`, sha256 while writing; mismatch/network failure discards the `.part`.
-3. The verified `.part` moves into a TMP workspace under `$SSVD_HOME/tmp` (pure staging until the install script lands).
-4. Finalize: TMP becomes `<dest>/<version>` (rename/`shutil.move`); `--force` swap-aside renamed dot-prefixed only at finalize, restored untouched on failure.
-5. Digest recorded after finalize when the pair carried a sha256: `cache/<program>/<version>.json` = `{version, sha256, archive, url}` — best-effort (write failure warns, never fails the fetch); backs `check`.
-6. Failure cleanup: `.part`, TMP, run-created `dest/<version>` removed; pre-existing dest untouched; dot-prefixed entries never listed.
+3. The verified `.part` moves into a TMP workspace under `$SSVD_HOME/tmp`; with an install script it lands under its URL basename (last path segment, no query; `<version>.part` when the URL has none).
+4. Install: a source-folder `install.{sh,py,js}` (interpreter by extension) runs in TMP — cwd = TMP, env = environment pass-through + manifest `variables` + `PROGRAM`/`VERSION`/`DEST`/`TMP`/`ARCHIVE`/`SSVD_HOME` (`DEST` informational; the script works inside TMP only, dest belongs to finalize). Non-zero exit → `SsvdError` with the script's stderr; the `install` stage line precedes the run.
+5. Finalize: TMP becomes `<dest>/<version>` (rename/`shutil.move`) — finalize alone writes dest; `--force` swap-aside renamed dot-prefixed only at finalize, restored untouched on failure.
+6. Digest recorded after finalize when the pair carried a sha256: `cache/<program>/<version>.json` = `{version, sha256, archive, url}` — `archive` is the staged name; `check` fails loudly when the script consumed it. Best-effort (write failure warns, never fails the fetch); backs `check`.
+7. Failure cleanup: `.part`, TMP, run-created `dest/<version>` removed; pre-existing dest untouched; dot-prefixed entries never listed.
 
 ## Fetch output
 - Stage lines before each phase (`download`, `verify`, `finalize`), then `fetched <version>`; download progress: TTY in-place throttled 250 ms (percent + `human_bytes` sizes with `Content-Length`, bytes-only without), non-TTY 10% milestone lines; progress never affects selection/finalize/exit codes.
