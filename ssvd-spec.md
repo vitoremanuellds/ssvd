@@ -253,7 +253,9 @@ Behavior notes:
   `--tag` filters on tag groups (OR within a comma-separated group, AND
   across repeats); `--search` keeps versions containing a substring. Paging
   mirrors ssvs: auto-page by fixed size (ENTER next, `p` previous, `q`
-  stop; numbers stay global across pages); `--page-size N` forces pages of
+  stop; numbers stay global across pages); on a terminal each page turn
+  erases the previous page cycle in place (`\x1b[{n}A\x1b[0J`), the final
+  page stays as printed; `--page-size N` forces pages of
   N lines, `0` prints everything, negative rejected; when stdin is not a
   terminal, print everything, never prompt. With no program arg: dest-based
   one-liners per registered program (TTY: picker first).

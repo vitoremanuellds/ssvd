@@ -71,6 +71,33 @@ class ConsoleTests(unittest.TestCase):
         self.assertTrue(both().is_tty())
         self.assertFalse(stdin_only.is_tty())
 
+    def test_given_tty_when_erase_block_then_cursor_up_and_erase_to_end_of_screen(self):
+        # arrange: is_tty needs both streams to be ttys
+        out = _FakeTTY()
+        console = Console(stdin=_FakeTTY(), stdout=out, stderr=io.StringIO())
+        # act
+        console.erase_block(3)
+        # assert: up 3 lines, then erase from there to end of screen
+        self.assertEqual(out.getvalue(), "\x1b[3A\x1b[0J")
+
+    def test_given_non_tty_when_erase_block_then_nothing_written(self):
+        # arrange: StringIO streams are not ttys
+        out = io.StringIO()
+        console = Console(stdin=io.StringIO(), stdout=out, stderr=io.StringIO())
+        # act
+        console.erase_block(3)
+        # assert
+        self.assertEqual(out.getvalue(), "")
+
+    def test_given_zero_lines_when_erase_block_then_nothing_written_even_on_tty(self):
+        # arrange
+        out = _FakeTTY()
+        console = Console(stdin=_FakeTTY(), stdout=out, stderr=io.StringIO())
+        # act
+        console.erase_block(0)
+        # assert
+        self.assertEqual(out.getvalue(), "")
+
     def test_given_no_streams_when_constructed_then_real_streams_used(self):
         # arrange / act
         console = Console()

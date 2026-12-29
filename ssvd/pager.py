@@ -15,6 +15,10 @@ from .console import Console
 #: Default page size when the caller does not pass ``--page-size``.
 DEFAULT_PAGE_SIZE = 10
 
+#: Lines one page cycle prints around the items: blank, hint, blank, and
+#: the prompt line (closed by the newline `_read_command` writes after input).
+_CYCLE_FRAMING_LINES = 4
+
 
 def resolve_page_size(
     console: Console,
@@ -110,6 +114,12 @@ def paginate(
         ``q``).
       - EOF or Ctrl-C: stop (returns ``None``).
 
+    Every page turn erases the previous page cycle first (in-place redraw):
+    the lines printed since the last erase — items + hint + prompt — are
+    removed via :meth:`Console.erase_block`, a no-op on non-TTY consoles.
+    Stop paths (``q``, EOF, a valid selection, final-page ENTER) never
+    erase: the last page stays as printed.
+
     Returns the selected item, or ``None`` when stopped / cancelled / done —
     the pager makes no state change, so the caller decides what each exit
     means. ``page_size == 0`` prints every item without prompting and returns
@@ -133,12 +143,15 @@ def paginate(
         _print_items(output, items, render, 0, total)
         return None
     page = 0
+    printed = 0  # lines printed since the last erase (the redraw block)
     try:
         while True:
             start = page * page_size
+            visible = min(start + page_size, len(items)) - start
             _print_items(output, items, render, start, start + page_size)
             hint = _hint(allow_select, page == 0, page >= last_page)
             command = _read_command(console, output, hint)
+            printed += visible + _CYCLE_FRAMING_LINES
             if command is None:  # EOF
                 return None
             if command == "":  # ENTER
@@ -157,6 +170,8 @@ def paginate(
                 if 1 <= index <= total:
                     return items[index - 1]
             # Unrecognized input (or an out-of-range number in selection):
-            # the loop re-prints the current page — no state change.
+            # the loop erases and re-prints the current page — no state change.
+            console.erase_block(printed)
+            printed = 0
     except KeyboardInterrupt:
         return None

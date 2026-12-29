@@ -158,6 +158,90 @@ class PaginateTests(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class _FakeTTY(StringIO):
+    """A StringIO that reports itself as a TTY (is_tty needs both streams)."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def _tty_console(stdin_text: str = "") -> Console:
+    return Console(
+        stdin=_FakeTTY(stdin_text), stdout=_FakeTTY(), stderr=StringIO()
+    )
+
+
+class PaginateRedrawTests(unittest.TestCase):
+    """In-place redraw: page turns erase the previous cycle; stops never erase."""
+
+    def test_given_tty_multi_page_when_enter_then_previous_cycle_erased_first(self):
+        # arrange: 5 items, 2 per page; ENTER turns to page 2
+        console = _tty_console("\n")
+        # act
+        paginate(console, _items(5), str, page_size=2)
+        # assert: 2 items + 4 framing lines erased before page 2 prints
+        out = console.stdout.getvalue()
+        self.assertIn("\x1b[6A\x1b[0J", out)
+        self.assertLess(out.index("\x1b[6A\x1b[0J"), out.index("3. v3"))
+
+    def test_given_tty_last_page_when_enter_then_no_erase_and_page_stays(self):
+        # arrange: 3 items, 2 per page; ENTER to page 2, ENTER on last page ends
+        console = _tty_console("\n\n")
+        # act
+        paginate(console, _items(3), str, page_size=2)
+        # assert: exactly one erase (the turn to page 2); the final page stays
+        out = console.stdout.getvalue()
+        self.assertEqual(out.count("\x1b[6A\x1b[0J"), 1)
+        self.assertIn("3. v1\n", out.split("\x1b[6A\x1b[0J")[-1])
+
+    def test_given_tty_when_q_then_page_printed_without_erase(self):
+        # arrange
+        console = _tty_console("q\n")
+        # act
+        paginate(console, _items(5), str, page_size=2)
+        # assert: the stop path never erases
+        self.assertNotIn("\x1b[", console.stdout.getvalue())
+
+    def test_given_tty_when_selection_then_picked_without_erase(self):
+        # arrange
+        console = _tty_console("3\n")
+        # act
+        result = paginate(console, _items(5), str, page_size=2, allow_select=True)
+        # assert
+        self.assertEqual(result, "v3")
+        self.assertNotIn("\x1b[", console.stdout.getvalue())
+
+    def test_given_tty_first_page_when_p_then_same_page_erased_and_repainted(self):
+        # arrange: p on the first page, then q
+        console = _tty_console("p\nq\n")
+        # act
+        paginate(console, _items(5), str, page_size=2)
+        # assert: first page printed twice, one erase between
+        out = console.stdout.getvalue()
+        self.assertEqual(out.count("1. v5\n2. v4\n"), 2)
+        self.assertEqual(out.count("\x1b[6A\x1b[0J"), 1)
+
+    def test_given_tty_partial_page_when_p_then_erase_counts_only_visible(self):
+        # arrange: 5 items, 2 per page; forward twice to the 1-item page, p back
+        console = _tty_console("\n\np\nq\n")
+        # act
+        paginate(console, _items(5), str, page_size=2)
+        # assert: the two full-page turns erase 6 lines each; the partial
+        # page's turn back erases only its 1 visible item + 4 framing = 5
+        out = console.stdout.getvalue()
+        self.assertEqual(out.count("\x1b[6A\x1b[0J"), 2)
+        self.assertEqual(out.count("\x1b[5A\x1b[0J"), 1)
+        self.assertLess(out.index("\x1b[5A\x1b[0J"), out.rindex("3. v3"))
+
+    def test_given_non_tty_when_paged_then_no_escape_sequences(self):
+        # arrange: the default console is non-TTY (StringIO streams)
+        console = _console("\n")
+        # act
+        paginate(console, _items(5), str, page_size=2)
+        # assert: byte-identical to the append-era output
+        self.assertNotIn("\x1b", console.stdout.getvalue())
+
+
 class _InterruptingStdin(StringIO):
     def readline(self, *args):
         raise KeyboardInterrupt

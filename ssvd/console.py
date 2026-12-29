@@ -58,3 +58,15 @@ class Console:
     def error(self, message: str) -> None:
         """Print one runtime-error line to stderr, with the ``ssvd:`` prefix."""
         self._stderr.write(f"ssvd: {message}\n")
+
+    def erase_block(self, lines: int) -> None:
+        """Erase the ``lines`` lines above the cursor — the in-place redraw primitive.
+
+        Moves the cursor up ``lines`` lines and erases from there to the end
+        of the screen (exactly those lines), leaving the cursor at the top of
+        the erased block. No-op when ``lines`` <= 0 or not a TTY.
+        """
+        if lines <= 0 or not self.is_tty():
+            return
+        self._stdout.write(f"\x1b[{lines}A\x1b[0J")
+        self._stdout.flush()

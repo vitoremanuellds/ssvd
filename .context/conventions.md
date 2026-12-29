@@ -13,7 +13,7 @@
 - Numbered pickers: `q`/EOF cancels with exit 1, nothing changes.
 - Terminal paging: auto-page by a fixed default of 10 versions (ENTER next page, `p` previous, `q` stop); numbers stay global across pages. A number selects in the picker; in a plain listing a number cancels.
 - `--page-size N`: `0` prints everything, negative rejected; non-TTY prints everything, never prompts.
-- Small helpers (natural sort, pager, picker) are copied from ssvs rather than redesigned — consistency between the two CLIs is a feature; the pager's internals have since drifted (decomposed into private helpers, see decisions/0003) while behavior, API, and output format still match ssvs.
+- Small helpers (natural sort, pager, picker) are copied from ssvs rather than redesigned — consistency between the two CLIs is a feature; the pager's internals have since drifted (decomposed into private helpers, see decisions/0003; in-place page-turn redraw via `Console.erase_block`, decisions/0005, a TTY-only deviation from ssvs's append-style output) while behavior, API, and non-TTY output format still match ssvs.
 
 ## Code structure (SOLID)
 

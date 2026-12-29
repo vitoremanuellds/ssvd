@@ -153,7 +153,9 @@ every `ssvd fetch` just widens what `ssvs use` can activate.
 
 Long lists page automatically — the default page size is 10.
 Controls: ENTER for the next page, `p` for the previous page, `q` to stop.
-Numbers stay global across pages. In an interactive picker a number selects
+On a terminal each page turn erases the previous page in place, so the
+screen shows one page at a time; the page you stop on stays. Numbers stay
+global across pages. In an interactive picker a number selects
 that version; in a plain listing a number cancels. `--page-size 0` prints
 everything without prompting; a negative value is rejected. When stdin is
 not a terminal (pipes, cron), ssvd prints everything and never prompts — an
