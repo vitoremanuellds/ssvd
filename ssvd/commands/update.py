@@ -5,8 +5,10 @@ from argparse import Namespace
 from .. import cache
 from ..console import Console
 from ..errors import SsvdError
-from ..registry import list_programs, load_config
-from ..versions import run_versions_step
+from ..registry import list_programs
+from ..versions import run_versions_script
+
+from .common import resolve_program
 
 
 def update(console: Console, args: Namespace) -> int:
@@ -30,9 +32,11 @@ def update(console: Console, args: Namespace) -> int:
 
 
 def _update_one(console: Console, program: str) -> None:
-    """Run the versions step live and replace the program's versions cache."""
-    config = load_config(program)
-    pairs = run_versions_step(config, console)
+    """Run the program's versions script live and replace its versions cache."""
+    source, manifest = resolve_program(program)
+    pairs = run_versions_script(
+        source, program, console, manifest.get("variables")
+    )
     try:
         cache.save_versions(program, pairs)
     except OSError as err:

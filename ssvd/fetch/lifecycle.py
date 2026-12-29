@@ -11,7 +11,6 @@ import errno
 import hashlib
 import os
 import shutil
-import subprocess
 import tempfile
 import time
 import urllib.error
@@ -22,20 +21,21 @@ from .. import cache
 from ..console import Console
 from ..errors import SsvdError
 from ..pairs import Pair, safe_version
-from ..paths import home, parts_dir, tmp_root
-from ..utils import CHUNK_SIZE, best_effort, failed_detail, human_bytes
+from ..paths import parts_dir, tmp_root
+from ..utils import CHUNK_SIZE, best_effort, human_bytes
 
 _TIMEOUT = 60
 _USER_AGENT = "ssvd"
 _PROGRESS_INTERVAL = 0.25  # seconds between in-place TTY progress updates
 
 
-def _fetch_one(console: Console, config: dict, program: str, pair: Pair, dest: Path, force: bool) -> None:
-    """Download, verify, seed TMP, run root hooks, finalize.
+def _fetch_one(console: Console, program: str, pair: Pair, dest: Path, force: bool) -> None:
+    """Download, verify, stage in TMP, finalize.
 
     dest stays clean on any failure: the `.part`, the TMP workspace, and any
     ``dest/<version>`` created during the run are removed; a pre-existing
-    dest dir (the --force case) is left untouched.
+    dest dir (the --force case) is left untouched. The install-script phase
+    lands here in a later subtask; until then TMP is pure staging.
     """
     version = pair.version
     safe_version(version)
@@ -53,11 +53,6 @@ def _fetch_one(console: Console, config: dict, program: str, pair: Pair, dest: P
     tmp = _new_tmp(program, version)
     try:
         shutil.move(str(part), str(tmp / part.name))
-        archive = tmp / part.name
-        _stage(console, version, "hooks/before")
-        _run_hooks(config, "before", program, version, pair, archive, dest, tmp)
-        _stage(console, version, "hooks/after")
-        _run_hooks(config, "after", program, version, pair, archive, dest, tmp)
         _stage(console, version, "finalize")
         dest.mkdir(parents=True, exist_ok=True)
         _finalize(tmp, target, dest, pre_existed)
@@ -90,55 +85,6 @@ def _record_digest(console: Console, program: str, pair: Pair, archive_name: str
         f"could not record digest for '{program}/{pair.version}'",
         lambda: cache.save_digest(program, pair.version, record),
     )
-
-
-def _run_hooks(
-    config: dict,
-    phase: str,
-    program: str,
-    version: str,
-    pair: Pair,
-    archive: Path,
-    dest: Path,
-    tmp: Path,
-) -> None:
-    """Run one root hook phase (``before``/``after``), one command at a time.
-
-    Each command runs via ``bash -c`` in TMP with the hook env (spec §4.1);
-    placeholders are substituted into the command string first. Fail-fast:
-    the first non-zero exit raises with the command's stderr (the pattern
-    ``scripts.py`` uses for the versions step).
-    """
-    tag = pair.tags[0] if pair.tags else ""
-    env = {
-        "PROGRAM": program,
-        "VERSION": version,
-        "TAG": tag,
-        "ARCHIVE": str(archive),
-        "DEST": str(dest),
-        "TMP": str(tmp),
-        "SSVD_HOME": str(home()),
-    }
-    placeholders = {
-        "archive": str(archive),
-        "dest": str(dest),
-        "version": version,
-        "program": program,
-        "tmp": str(tmp),
-    }
-    for command in config.get(phase) or []:
-        substituted = command
-        for name, value in placeholders.items():
-            substituted = substituted.replace("{" + name + "}", value)
-        proc = subprocess.run(
-            ["bash", "-c", substituted],
-            capture_output=True,
-            text=True,
-            env={**os.environ, **env},
-            cwd=str(tmp),
-        )
-        if proc.returncode != 0:
-            raise SsvdError(f"{phase} hook failed: {failed_detail(proc)}")
 
 
 def _finalize(tmp: Path, target: Path, dest: Path, pre_existed: bool) -> None:

@@ -59,18 +59,20 @@ class CliTests(HomeRedirectTests):
         # arrange
         parser = cli.build_parser()
         # act
-        args = parser.parse_args(["register", "cfg.json"])
+        args = parser.parse_args(["register", "folder"])
         # assert
         self.assertIsNone(args.program)
-        self.assertEqual(args.config, "cfg.json")
+        self.assertEqual(args.path, "folder")
+        self.assertFalse(args.copy)
 
     def test_given_register_with_program_when_parsed_then_both_set(self):
         # arrange
         parser = cli.build_parser()
         # act
-        args = parser.parse_args(["register", "prog", "cfg.json"])
+        args = parser.parse_args(["register", "prog", "folder", "--copy"])
         # assert
-        self.assertEqual((args.program, args.config), ("prog", "cfg.json"))
+        self.assertEqual((args.program, args.path), ("prog", "folder"))
+        self.assertTrue(args.copy)
 
     def test_given_fetch_args_when_parsed_then_name_index_and_flags(self):
         # arrange

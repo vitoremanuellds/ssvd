@@ -6,7 +6,7 @@ The `Description` column mirrors each file's Resume `Covers` line.
 | Name | Description | Status |
 |---|---|---|
 | `project.md` | ssvd's mission, scope, tech stack, directory layout, and relationship to ssvs | current |
-| `architecture.md` | ssvd's architecture — CLI surface, registry config schema, versions pipeline, fetch lifecycle | current |
+| `architecture.md` | ssvd's architecture — CLI surface, program-folder registration, versions-script runner, fetch lifecycle | current |
 | `conventions.md` | implementation constraints and conventions ssvd follows, mostly mirroring ssvs | current |
 
 ## Decisions

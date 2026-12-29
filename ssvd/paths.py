@@ -42,6 +42,11 @@ def program_dir(program: str) -> Path:
     return cache_root() / program
 
 
+def registered_dir() -> Path:
+    """Copy-mode program sources: <home>/registered/<program>."""
+    return home() / "registered"
+
+
 def expand(path: str) -> Path:
     """Expand ``~`` in a config-supplied path."""
     return Path(path).expanduser()

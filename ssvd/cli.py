@@ -32,13 +32,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("register", help="validate a config and register a program")
+    p = sub.add_parser(
+        "register", help="register a program folder (or a zip/tar.gz of one)"
+    )
     p.add_argument(
         "program",
         nargs="?",
-        help="program name (config filename); omit to use the config's 'program' field",
+        help="program name; omit to use the manifest's 'program' field",
     )
-    p.add_argument("config", help="path to the config JSON")
+    p.add_argument("path", help="program folder, or a .zip/.tar.gz archive of one")
+    p.add_argument(
+        "--copy",
+        action="store_true",
+        help="copy the folder into $SSVD_HOME instead of linking it",
+    )
 
     p = sub.add_parser("update", help="refresh cached versions from the source")
     p.add_argument("program", nargs="?", help="omit to update every registered program")

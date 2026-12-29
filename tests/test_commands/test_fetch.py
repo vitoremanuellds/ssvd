@@ -26,9 +26,17 @@ class FetchCommandTests(HomeRedirectTests):
         stop_server(cls.server)
 
     def _register(self, program: str = "testprog") -> None:
-        registry.save_config(
-            {"program": program, "versions": {"url": [f"{self.base}/f/a"]}}
+        from tests.test_commands.support import make_folder
+
+        folder = make_folder(
+            self.home,
+            name=program,
+            pairs=[
+                {"version": "b1", "url": f"{self.base}/f/b1"},
+                {"version": "b2", "url": f"{self.base}/f/b2"},
+            ],
         )
+        registry.save_record(program, folder.resolve(), "pointer")
 
     # --- cli integration ------------------------------------------------------
 
@@ -44,8 +52,6 @@ class FetchCommandTests(HomeRedirectTests):
             self.console.stdout.getvalue(),
             "fetching b1: download\n"
             "fetching b1: verify\n"
-            "fetching b1: hooks/before\n"
-            "fetching b1: hooks/after\n"
             "fetching b1: finalize\n"
             "fetched b1\n",
         )

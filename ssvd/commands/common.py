@@ -1,27 +1,40 @@
 """Helpers shared by more than one command module.
 
-One home for what the command families genuinely share: config-file
-reading, dest resolution, version-dir listing, and best-effort
-versions-cache seeding. Command-private helpers stay in their own module.
+One home for what the command families genuinely share: registration
+resolution (record → source folder → manifest), dest resolution,
+version-dir listing, and best-effort versions-cache seeding.
+Command-private helpers stay in their own module.
 """
 
 from pathlib import Path
 
 from .. import cache
 from ..console import Console
-from ..errors import SsvdError
 from ..pairs import Pair
 from ..paths import expand, program_dest
-from ..registry import read_json_object
+from ..registry import load_manifest, load_record, source_dir
 from ..utils import best_effort
 
 
-def read_config(path_str: str) -> dict:
-    """Read a config file; missing, malformed, or non-object → :class:`SsvdError`."""
-    path = Path(path_str).expanduser()
-    if not path.is_file():
-        raise SsvdError(f"config file not found: {path_str}")
-    return read_json_object(path, "config file")
+def resolve_program(program: str) -> tuple[Path, dict]:
+    """The program's source folder and validated manifest.
+
+    Unregistered, missing record, missing source folder (a moved or
+    deleted pointer — the error names the path), or an invalid manifest
+    all fail loudly here, so every command shares one refusal path.
+    """
+    record = load_record(program)
+    source = source_dir(record, program)
+    manifest = load_manifest(source)
+    return source, manifest
+
+
+def dest_for(manifest: dict, program: str) -> Path:
+    """The program's dest: the manifest's ``dest`` (expanded) or the default."""
+    dest = manifest.get("dest")
+    if isinstance(dest, str) and dest:
+        return expand(dest)
+    return program_dest(program)
 
 
 def seed_cache(console: Console, program: str, pairs: list[Pair]) -> None:
@@ -31,14 +44,6 @@ def seed_cache(console: Console, program: str, pairs: list[Pair]) -> None:
         f"could not cache versions for '{program}'",
         lambda: cache.save_versions(program, pairs),
     )
-
-
-def dest_for(config: dict, program: str) -> Path:
-    """The program's dest: the config's ``dest`` (expanded) or the default."""
-    dest = config.get("dest")
-    if isinstance(dest, str) and dest:
-        return expand(dest)
-    return program_dest(program)
 
 
 def version_dirs(dest: Path) -> list[str]:

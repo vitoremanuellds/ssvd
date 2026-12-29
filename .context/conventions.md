@@ -1,7 +1,7 @@
 ## Resume
 - Covers: implementation constraints and conventions ssvd follows, mostly mirroring ssvs
 - Entry points: ssvd-spec.md §6; ~/ssvs for the proven patterns to copy
-- State: constraints fixed by spec v1.2 and project conventions (AGENTS.md); skeleton and versions pipeline follow them
+- State: constraints fixed by spec v1.2 and project conventions (AGENTS.md); registration now program folders (`ssvd.toml` + `versions.*` script); spec/docs rewrite pending
 
 ## Language and packaging
 - Python 3.12, stdlib only — no third-party dependencies.
@@ -36,11 +36,16 @@
   `(server, base_url)` (localhost, ephemeral port), `stop_server(server)`;
   the handler serves `server.routes` (mutable per request) and counts
   requests in `server.hits`; `_jsonl(pairs)` builds stream bodies.
+- Command-level tests register hermetic program folders, not JSON configs:
+  `tests/test_commands/support.py::make_folder(home, name, pairs, dest=,
+  variables=, env_script=)` builds `ssvd.toml` + a versions script printing
+  the pair stream directly (no network needed).
 
 ## Environment and networking
 - `SSVD_HOME` redirects all paths; `~`-expansion on all config paths.
-- `GITHUB_TOKEN` is not the CLI's concern: the environment passes through untouched into the versions step; the user's script authenticates itself (e.g. `os.environ.get("GITHUB_TOKEN")`).
-- `RESULT`/`RESULT_FILE` hold the first body, set only when ≤100 KiB (else unset + stderr warning); every body is a file `RESULT_FILE_1..N` with `RESULT_COUNT` (env vars bounded ~128 KiB on Linux).
+- `GITHUB_TOKEN` is not the CLI's concern: the environment passes through untouched into the versions script; the user's script authenticates itself (e.g. `os.environ.get("GITHUB_TOKEN")`).
+- The versions script owns fetching entirely (stdlib `urllib` in the script, not ssvd glue): ssvd runs it, reads its stdout pair stream, never its environment writes.
+- Legacy note: the old glue's `RESULT_FILE_*` machinery is pending deletion; nothing new may depend on it.
 
 ## Testing
 - Tests mirror ssvs: one `tests/test_*.py` per module (nested test

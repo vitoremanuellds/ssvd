@@ -1,7 +1,6 @@
 """The ``list`` command: versions newest-first, or one summary line per program."""
 
 from argparse import Namespace
-from pathlib import Path
 
 from .. import cache
 from ..console import Console
@@ -9,10 +8,10 @@ from ..errors import SsvdError
 from ..pager import paginate, resolve_page_size
 from ..pairs import Pair, natural_key, render_pair, sort_versions
 from ..query import filter_pairs, parse_tag_groups
-from ..registry import list_programs, load_config
-from ..versions import run_versions_step
+from ..registry import list_programs
+from ..versions import run_versions_script
 
-from .common import dest_for, seed_cache, version_dirs
+from .common import dest_for, resolve_program, seed_cache, version_dirs
 
 
 def list_versions(console: Console, args: Namespace) -> int:
@@ -20,7 +19,7 @@ def list_versions(console: Console, args: Namespace) -> int:
 
     With a program: serve the cached pair stream (age line first),
     sorted newest-first in natural order, marking versions present in
-    dest with ✓, then page; `--refresh` runs the versions step live
+    dest with ✓, then page; `--refresh` runs the versions script live
     instead and refreshes the cache. `--tag`/`--search` filter the
     stream (see :mod:`ssvd.query`) before paging. Without: a TTY opens
     a program picker first; non-TTY prints numbered dest-based
@@ -64,12 +63,14 @@ def _list_one(
     tag_groups: list[list[str]],
     search: str | None,
 ) -> int:
-    config = load_config(program)
-    pairs = run_versions_step(config, console)
+    source, manifest = resolve_program(program)
+    pairs = run_versions_script(
+        source, program, console, manifest.get("variables")
+    )
     seed_cache(console, program, pairs)  # cache the stream as emitted, raw
     pairs = sort_versions(pairs)  # sorting is display order, not cache order
     pairs = _apply_query(pairs, tag_groups, search, program)
-    dest = dest_for(config, program)
+    dest = dest_for(manifest, program)
     paginate(
         console,
         pairs,
@@ -86,11 +87,11 @@ def _list_cached(
     tag_groups: list[list[str]],
     search: str | None,
 ) -> int:
-    """Serve the cached pair stream — no network, no versions step."""
-    config = load_config(program)  # loud refusal when unregistered
+    """Serve the cached pair stream — no network, no versions script."""
+    _, manifest = resolve_program(program)  # loud refusal when unregistered
     pairs = sort_versions(cache.load_versions(program))
     pairs = _apply_query(pairs, tag_groups, search, program)
-    dest = dest_for(config, program)
+    dest = dest_for(manifest, program)
     console.write(f"cached {cache.cache_age(program)} ago")
     paginate(
         console,
@@ -110,7 +111,8 @@ def _list_all(
         return _list_pick(console, args, programs, tag_groups)
     rows = []
     for name in programs:
-        dest = dest_for(load_config(name), name)
+        _, manifest = resolve_program(name)
+        dest = dest_for(manifest, name)
         versions = version_dirs(dest)
         newest = max(versions, key=lambda v: (natural_key(v), v)) if versions else "-"
         rows.append(f"{name}  {len(versions)}  {newest}")
@@ -133,7 +135,7 @@ def _list_pick(
     """
     if not programs:
         console.write(
-            "no programs registered; run 'ssvd register <name> <config.json>'"
+            "no programs registered; run 'ssvd register <name> <folder>'"
         )
         return 0
     picked = paginate(

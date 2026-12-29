@@ -1,4 +1,4 @@
-"""Tests for ssvd.fetch — selection, download, verify (step 1), hooks, finalize."""
+"""Tests for ssvd.fetch — selection, download, verify, finalize."""
 
 import hashlib
 import http.server
@@ -50,19 +50,32 @@ class FetchTests(HomeRedirectTests):
         super().setUp()
         self.dest = program_dest("prog")
 
-    def _config(self, stream: str = "/pairs") -> dict:
-        return {"program": "prog", "versions": {"url": [f"{self.base}{stream}"]}}
+    #: The fixture's versions script: fetches PAIRS_URL and echoes it, so
+    #: the stream the script "discovers" varies per test via the URL only.
+    _SCRIPT = (
+        'import os, urllib.request\n'
+        'with urllib.request.urlopen(os.environ["PAIRS_URL"], timeout=30) as r:\n'
+        '    print(r.read().decode())\n'
+    )
+
+    def _source(self, stream: str = "/pairs") -> tuple[Path, dict]:
+        folder = self.home / "source"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "versions.py").write_text(self._SCRIPT)
+        return folder, {"PAIRS_URL": f"{self.base}{stream}"}
 
     def _fetch(self, version=None, **kwargs) -> int:
         # Default to the live path so selection/lifecycle tests do not
         # depend on a pre-seeded cache; cached behavior is covered by
         # the explicit refresh=False tests below.
         kwargs.setdefault("refresh", True)
+        source, variables = self._source(kwargs.pop("stream", "/pairs"))
         return fetch.fetch_program(
             self.console,
-            self._config(kwargs.pop("stream", "/pairs")),
             "prog",
+            source,
             self.dest,
+            variables,
             version=version,
             **kwargs,
         )
@@ -75,8 +88,6 @@ class FetchTests(HomeRedirectTests):
         return (
             f"fetching {version}: download\n"
             f"fetching {version}: verify\n"
-            f"fetching {version}: hooks/before\n"
-            f"fetching {version}: hooks/after\n"
             f"fetching {version}: finalize\n"
             f"fetched {version}\n"
         )
@@ -133,9 +144,10 @@ class FetchTests(HomeRedirectTests):
     def test_given_picker_when_number_chosen_then_that_version_fetched(self):
         # arrange
         console = _TTYConsole(stdin=StringIO("1\n"), stdout=StringIO(), stderr=StringIO())
+        source, variables = self._source()
         # act
         fetch.fetch_program(
-            console, self._config(), "prog", self.dest, version=None, refresh=True
+            console, "prog", source, self.dest, variables, version=None, refresh=True
         )
         # assert: index 1 = newest = b2
         self.assertTrue((self.dest / "b2").is_dir())
@@ -144,10 +156,11 @@ class FetchTests(HomeRedirectTests):
     def test_given_picker_when_cancelled_then_error_and_nothing_changed(self):
         # arrange
         console = _TTYConsole(stdin=StringIO("q\n"), stdout=StringIO(), stderr=StringIO())
+        source, variables = self._source()
         # act / assert
         with self.assertRaises(SsvdError) as ctx:
             fetch.fetch_program(
-                console, self._config(), "prog", self.dest, refresh=True
+                console, "prog", source, self.dest, variables, refresh=True
             )
         self.assertIn("cancelled", str(ctx.exception))
         self.assertFalse(self.dest.exists())
@@ -291,9 +304,10 @@ class FetchTests(HomeRedirectTests):
     def test_given_unknown_size_when_fetched_tty_then_bytes_only_in_place(self):
         # arrange: the fixture server sends no Content-Length; TTY console
         console = _TTYConsole(stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+        source, variables = self._source()
         # act
         fetch.fetch_program(
-            console, self._config(), "prog", self.dest, version="b1", refresh=True
+            console, "prog", source, self.dest, variables, version="b1", refresh=True
         )
         # assert: in-place download line, terminated by the verify line,
         # no percent milestones
@@ -309,74 +323,6 @@ class FetchTests(HomeRedirectTests):
         root = tmp_root()
         leftovers = list(root.iterdir()) if root.is_dir() else []
         self.assertEqual(leftovers, [])
-
-    # --- hooks ----------------------------------------------------------------
-
-    def _fetch_with_hooks(self, version="b1", stream="/pairs", **hook_lists) -> int:
-        config = self._config(stream)
-        config.update(hook_lists)
-        return fetch.fetch_program(
-            self.console, config, "prog", self.dest, version=version, refresh=True
-        )
-
-    def test_given_root_hooks_when_fetched_then_env_and_placeholders_visible(self):
-        # arrange
-        before = [
-            "echo \"$PROGRAM\" > {tmp}/info.txt",
-            "echo \"$VERSION\" >> {tmp}/info.txt",
-            "echo \"$TAG\" >> {tmp}/info.txt",
-            "echo \"$SSVD_HOME\" >> {tmp}/info.txt",
-            "echo {program}-{version} >> {tmp}/info.txt",
-        ]
-        after = [
-            "cp {archive} {tmp}/copy",
-            "echo \"$DEST\" > {tmp}/dest.txt",
-            "echo \"$TMP\" >> {tmp}/dest.txt",
-        ]
-        # act
-        code = self._fetch_with_hooks(before=before, after=after)
-        # assert: placeholders substituted, env set, hook output finalized
-        self.assertEqual(code, 0)
-        final = self.dest / "b1"
-        self.assertEqual(
-            (final / "info.txt").read_text(), f"prog\nb1\n\n{self.home}\nprog-b1\n"
-        )
-        dest_lines = (final / "dest.txt").read_text().splitlines()
-        self.assertEqual(dest_lines[0], str(self.dest))
-        self.assertEqual(Path(dest_lines[1]).parent, tmp_root())
-        self.assertEqual((final / "copy").read_bytes(), B1)
-
-    def test_given_tagged_pair_when_fetched_then_tag_env_is_first_tag(self):
-        # arrange
-        self._set_route(
-            "/pairs-tags",
-            _jsonl([{"version": "b1", "url": f"{self.base}/b1", "tags": ["stable", "nightly"]}]),
-        )
-        # act
-        self._fetch_with_hooks(
-            stream="/pairs-tags", before=["echo \"$TAG\" > {tmp}/tag.txt"]
-        )
-        # assert
-        self.assertEqual((self.dest / "b1" / "tag.txt").read_text(), "stable\n")
-
-    def test_given_before_hook_fails_when_fetched_then_error_and_after_not_run(self):
-        # arrange / act / assert
-        with self.assertRaises(SsvdError) as ctx:
-            self._fetch_with_hooks(
-                before=["exit 3"], after=["touch {tmp}/marker"]
-            )
-        self.assertIn("before hook failed", str(ctx.exception))
-        self.assertIn("exit code 3", str(ctx.exception))
-        self.assertFalse((self.dest / "b1").exists())
-
-    def test_given_after_hook_fails_when_fetched_then_error_and_dest_clean(self):
-        # arrange / act / assert
-        with self.assertRaises(SsvdError) as ctx:
-            self._fetch_with_hooks(after=["exit 3"])
-        self.assertIn("after hook failed", str(ctx.exception))
-        self.assertFalse((self.dest / "b1").exists())
-        self.assertEqual(list((self.dest / ".parts").iterdir()), [])
-        self.assertEqual(list(tmp_root().iterdir()), [])
 
     def test_given_all_fail_fast_when_second_fails_then_first_stays_finalized(self):
         # arrange: b2 fine, b1 dead; newest-first fetches b2 before b1 fails
@@ -402,20 +348,6 @@ class FetchTests(HomeRedirectTests):
 
     # --- finalize and --force --------------------------------------------------
 
-    def test_given_after_produced_dest_version_when_finalized_then_kept(self):
-        # arrange: the after hook builds dest/<version> itself
-        after = [
-            "mkdir -p {dest}/{version}",
-            "echo built > {dest}/{version}/built",
-        ]
-        # act
-        code = self._fetch_with_hooks(after=after)
-        # assert: the produced dir is kept; the TMP artifact never lands there
-        self.assertEqual(code, 0)
-        self.assertEqual((self.dest / "b1" / "built").read_text(), "built\n")
-        self.assertFalse((self.dest / "b1" / "b1.part").exists())
-        self.assertEqual(list(tmp_root().iterdir()), [])
-
     def test_given_force_over_existing_when_fetched_then_old_dir_replaced(self):
         # arrange
         (self.dest / "b1").mkdir(parents=True)
@@ -427,15 +359,20 @@ class FetchTests(HomeRedirectTests):
         self.assertFalse((self.dest / "b1" / "sentinel.txt").exists())
         self.assertEqual((self.dest / "b1" / "b1.part").read_bytes(), B1)
 
-    def test_given_force_over_existing_when_hook_fails_then_old_untouched(self):
-        # arrange
+    def test_given_force_over_existing_when_download_fails_then_old_untouched(self):
+        # arrange: the pair's URL is dead, so the download fails mid-run
+        self._set_route(
+            "/pairs-dead-force",
+            _jsonl([{"version": "b1", "url": f"{self.base}/missing"}]),
+        )
         (self.dest / "b1").mkdir(parents=True)
         (self.dest / "b1" / "sentinel.txt").write_text("old")
         # act / assert
         with self.assertRaises(SsvdError):
-            self._fetch_with_hooks(after=["exit 3"])
+            self._fetch("b1", stream="/pairs-dead-force", force=True)
         self.assertEqual((self.dest / "b1" / "sentinel.txt").read_text(), "old")
-        self.assertEqual([p.name for p in self.dest.iterdir()], ["b1"])
+        visible = [p.name for p in self.dest.iterdir() if not p.name.startswith(".")]
+        self.assertEqual(visible, ["b1"])
 
     # --- digest recording ------------------------------------------------------
 
@@ -589,9 +526,21 @@ class ProgressTests(HomeRedirectTests):
         self.dest = program_dest("prog")
 
     def _fetch(self, console):
-        config = {"program": "prog", "versions": {"url": [f"{self.base}/pairs"]}}
+        folder = self.home / "source"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "versions.py").write_text(
+            'import os, urllib.request\n'
+            'with urllib.request.urlopen(os.environ["PAIRS_URL"], timeout=30) as r:\n'
+            '    print(r.read().decode())\n'
+        )
         return fetch.fetch_program(
-            console, config, "prog", self.dest, version="b1", refresh=True
+            console,
+            "prog",
+            folder,
+            self.dest,
+            {"PAIRS_URL": f"{self.base}/pairs"},
+            version="b1",
+            refresh=True,
         )
 
     def test_given_content_length_when_fetched_non_tty_then_milestone_lines(self):
@@ -606,8 +555,6 @@ class ProgressTests(HomeRedirectTests):
             "fetching b1: download 80%\n"
             "fetching b1: download 100%\n"
             "fetching b1: verify\n"
-            "fetching b1: hooks/before\n"
-            "fetching b1: hooks/after\n"
             "fetching b1: finalize\n"
             "fetched b1\n",
         )

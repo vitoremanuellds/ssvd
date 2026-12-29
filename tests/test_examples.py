@@ -12,7 +12,7 @@ from pathlib import Path
 from ssvd import commands
 from ssvd.console import Console
 from ssvd.pairs import parse_pairs
-from ssvd.registry import validate_config
+from ssvd.registry import load_manifest, validate_config, validate_manifest
 from ssvd.versions import run_versions_step
 from tests.harness import HomeRedirectTests, start_server, stop_server
 
@@ -254,24 +254,40 @@ class ShippedVersionsStepTests(HomeRedirectTests):
             ["b100-linux-cuda13-portable-x64", "b100-macos-metal-arm64"],
         )
 
-    def test_given_full_config_when_registered_then_versions_found_and_cache_seeded(self):
-        # arrange: end-to-end register through the handler, not just the step
-        config = _load("llama.cpp-full.json")
-        config["versions"]["url"] = [f"{self.base}/ggml"]
-        config_path = self.home / "llama.cpp-full.json"
-        config_path.write_text(json.dumps(config), encoding="utf-8")
-        console = Console(
-            stdin=io.StringIO(), stdout=io.StringIO(), stderr=io.StringIO()
-        )
-        args = type("A", (), {"program": None, "config": str(config_path)})()
-        # act
-        code = commands.register(console, args)
-        # assert
-        self.assertEqual(code, 0)
-        self.assertIn("found 4 versions", console.stdout.getvalue())
-        from ssvd import cache
 
-        self.assertEqual(len(cache.load_versions("llama.cpp-full")), 4)
+class ShippedFolderTests(unittest.TestCase):
+    """Structural sanity for the new-format example folders (subtask 4
+    rewrites the content tests; this keeps the shipped folders honest)."""
+
+    def _folders(self) -> list[Path]:
+        return sorted(p for p in EXAMPLES.iterdir() if (p / "ssvd.toml").is_file())
+
+    def test_given_shipped_folders_when_manifests_loaded_then_all_valid(self):
+        # arrange
+        folders = self._folders()
+        # act / assert
+        self.assertTrue(folders, "no example folders shipped")
+        for folder in folders:
+            with self.subTest(folder=folder.name):
+                manifest = load_manifest(folder)
+                validate_manifest(manifest)
+                self.assertTrue(
+                    any(
+                        (folder / name).is_file()
+                        for name in ("versions.py", "versions.js", "versions.sh")
+                    ),
+                    "no versions script",
+                )
+
+    def test_given_shipped_versions_scripts_when_compiled_then_syntax_ok(self):
+        # arrange
+        folders = self._folders()
+        # act / assert
+        self.assertTrue(folders)
+        for folder in folders:
+            with self.subTest(folder=folder.name):
+                script = folder / "versions.py"
+                compile(script.read_text(encoding="utf-8"), str(script), "exec")
 
 
 if __name__ == "__main__":

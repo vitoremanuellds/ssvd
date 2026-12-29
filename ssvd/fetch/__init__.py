@@ -16,7 +16,7 @@ from .. import cache
 from ..console import Console
 from ..pairs import sort_versions
 from ..utils import best_effort
-from ..versions import run_versions_step
+from ..versions import run_versions_script
 
 from .lifecycle import _fetch_one
 from .selection import _select
@@ -26,9 +26,10 @@ __all__ = ["fetch_program"]
 
 def fetch_program(
     console: Console,
-    config: dict,
     program: str,
+    source: Path,
     dest: Path,
+    variables: dict | None,
     *,
     version: str | None = None,
     fetch_all: bool = False,
@@ -45,16 +46,16 @@ def fetch_program(
     line per finalized version; ``--all`` is fail-fast.
     """
     if refresh:
-        pairs = run_versions_step(config, console)
+        pairs = run_versions_script(source, program, console, variables)
         best_effort(
             console,
             f"could not cache versions for '{program}'",
             lambda: cache.save_versions(program, pairs),
         )
-        pairs = sort_versions(pairs)  # cache keeps emitted order; selection is newest-first
+        pairs = sort_versions(pairs)  # cache keeps emitted order; selection sorts
     else:
         pairs = sort_versions(cache.load_versions(program))
     for pair in _select(console, program, pairs, dest, version, fetch_all, force):
-        _fetch_one(console, config, program, pair, dest, force)
+        _fetch_one(console, program, pair, dest, force)
         console.write(f"fetched {pair.version}")
     return 0

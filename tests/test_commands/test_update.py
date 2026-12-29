@@ -1,36 +1,24 @@
-"""Tests for ssvd.commands — the update handler."""
+"""Tests for ssvd.commands — the update handler (program folders)."""
 
 import unittest
 from argparse import Namespace
 from ssvd import cache, commands, registry
 from ssvd.errors import SsvdError
-from tests.test_commands.support import PAIRS
-from tests.harness import HomeRedirectTests, _jsonl, start_server, stop_server
+from tests.harness import HomeRedirectTests
+from tests.test_commands.support import make_folder
 
 
 class UpdateTests(HomeRedirectTests):
     PREFIX = "ssvd-update-"
 
-    @classmethod
-    def setUpClass(cls):
-        cls.server, cls.base = start_server({"/a": _jsonl(PAIRS)})
-
-    @classmethod
-    def tearDownClass(cls):
-        stop_server(cls.server)
-
-    def _register(self, program: str = "testprog", url: str | None = None) -> None:
-        registry.save_config(
-            {
-                "program": program,
-                "versions": {"url": [url or f"{self.base}/a"]},
-            }
-        )
+    def _register(self, program: str = "testprog", **folder_kw) -> None:
+        folder = make_folder(self.home, name=program, **folder_kw)
+        registry.save_record(program, folder.resolve(), "pointer")
 
     def _update(self, program: str | None = "testprog") -> int:
         return commands.update(self.console, Namespace(program=program))
 
-    def test_given_registered_program_when_updated_then_cache_written_and_reported(self):
+    def test_given_registered_folder_when_updated_then_cache_written_and_reported(self):
         # arrange
         self._register()
         # act
@@ -42,6 +30,20 @@ class UpdateTests(HomeRedirectTests):
         )
         self.assertEqual(
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
+        )
+
+    def test_given_manifest_variables_when_updated_then_passed_to_script_env(self):
+        # arrange: the env-script pair comes from the manifest's variables
+        self._register(
+            env_script=True,
+            variables={"FIXTURE_VERSION": "v9", "FIXTURE_URL": "https://x/y"},
+        )
+        # act
+        code = self._update()
+        # assert
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [p.version for p in cache.load_versions("testprog")], ["v9"]
         )
 
     def test_given_no_program_when_updated_then_every_program_refreshed(self):
@@ -61,13 +63,15 @@ class UpdateTests(HomeRedirectTests):
                 [p.version for p in cache.load_versions(program)], ["b1", "b2"]
             )
 
-    def test_given_one_dead_source_when_updated_all_then_others_still_updated(self):
-        # arrange: good program first alphabetically, bad one second
+    def test_given_one_broken_folder_when_updated_all_then_others_still_updated(self):
+        # arrange: good program first alphabetically, broken one second
         self._register("aaa-good")
-        self._register("zzz-bad", url=f"{self.base}/missing")
+        broken = make_folder(self.home, name="zzz-bad")
+        (broken / "versions.py").write_text("raise SystemExit(1)\n")
+        registry.save_record("zzz-bad", broken.resolve(), "pointer")
         # act
         code = self._update(None)
-        # assert: exit 1, good program refreshed, bad one uncached
+        # assert: exit 1, good program refreshed, broken one uncached
         self.assertEqual(code, 1)
         self.assertIn("updated aaa-good: 2 versions\n", self.console.stdout.getvalue())
         self.assertIn("ssvd:", self.console.stderr.getvalue())
@@ -77,26 +81,39 @@ class UpdateTests(HomeRedirectTests):
         with self.assertRaises(SsvdError):
             cache.load_versions("zzz-bad")
 
-    def test_given_dead_source_when_updated_then_error_and_no_cache(self):
+    def test_given_broken_versions_script_when_updated_then_error_and_no_cache(self):
         # arrange
-        self._register(url=f"{self.base}/missing")
+        folder = make_folder(self.home)
+        (folder / "versions.py").write_text("import sys\nprint('boom', file=sys.stderr)\nraise SystemExit(1)\n")
+        registry.save_record("testprog", folder.resolve(), "pointer")
         # act / assert
-        with self.assertRaises(SsvdError):
+        with self.assertRaises(SsvdError) as ctx:
             self._update()
+        self.assertIn("boom", str(ctx.exception))
         with self.assertRaises(SsvdError):
             cache.load_versions("testprog")
 
-    def test_given_dead_source_when_reupdated_then_previous_cache_survives(self):
-        # arrange: seed a good cache, then point the config at a 404
+    def test_given_broken_script_when_reupdated_then_previous_cache_survives(self):
+        # arrange: seed a good cache, then break the script
         self._register()
         self._update()
-        self._register(url=f"{self.base}/missing")
+        make_folder(self.home, name="testprog").joinpath("versions.py").write_text(
+            "raise SystemExit(1)\n"
+        )
         # act / assert
         with self.assertRaises(SsvdError):
             self._update()
         self.assertEqual(
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
         )
+
+    def test_given_moved_pointer_when_updated_then_error_names_path(self):
+        # arrange
+        registry.save_record("testprog", self.home / "gone", "pointer")
+        # act / assert
+        with self.assertRaises(SsvdError) as ctx:
+            self._update()
+        self.assertIn(str(self.home / "gone"), str(ctx.exception))
 
     def test_given_unregistered_program_when_updated_then_error(self):
         # arrange / act / assert

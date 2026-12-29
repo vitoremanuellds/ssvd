@@ -1,4 +1,4 @@
-"""Tests for ssvd.commands — the list handler."""
+"""Tests for ssvd.commands — the list handler (program folders)."""
 
 import unittest
 from argparse import Namespace
@@ -6,31 +6,26 @@ from io import StringIO
 from ssvd import cache, commands, registry
 from ssvd.errors import SsvdError
 from ssvd.pairs import Pair
-from tests.test_commands.support import PAIRS, PAIRS_RICH, _TTYConsole
-from tests.harness import HomeRedirectTests, _jsonl, start_server, stop_server
+from tests.test_commands.support import (
+    PAIRS,
+    PAIRS_RICH,
+    _TTYConsole,
+    make_folder,
+)
+from tests.harness import HomeRedirectTests
 
 
 class ListTests(HomeRedirectTests):
     PREFIX = "ssvd-list-"
 
-    @classmethod
-    def setUpClass(cls):
-        cls.server, cls.base = start_server(
-            {"/a": _jsonl(PAIRS), "/rich": _jsonl(PAIRS_RICH), "/empty": b""}
-        )
+    def _register(self, program: str = "testprog", **folder_kw) -> None:
+        folder = make_folder(self.home, name=program, **folder_kw)
+        registry.save_record(program, folder.resolve(), "pointer")
 
-    @classmethod
-    def tearDownClass(cls):
-        stop_server(cls.server)
-
-    def _register(self, program: str = "testprog", **top) -> dict:
-        config = {
-            "program": program,
-            "versions": {"url": [f"{self.base}/a"]},
-            **top,
-        }
-        registry.save_config(config)
-        return config
+    def _register_rich(self) -> None:
+        """Register against the tagged stream and seed the cache."""
+        self._register(pairs=PAIRS_RICH)
+        self._seed_cache()
 
     def _list(
         self,
@@ -50,15 +45,15 @@ class ListTests(HomeRedirectTests):
         return commands.list_versions(self.console, args)
 
     def _seed_cache(self) -> None:
-        """Populate the versions cache from the live /a stream, then clear output."""
+        """Populate the versions cache via the live path, then clear output."""
         self._list(refresh=True)
         self.console.stdout.truncate(0)
         self.console.stdout.seek(0)
 
     # --- list <program> -----------------------------------------------------
 
-    def test_given_registered_program_when_listed_then_newest_first_numbered(self):
-        # arrange: cache seeded from the live stream; default list is cached
+    def test_given_registered_folder_when_listed_then_newest_first_numbered(self):
+        # arrange: cache seeded from the live script; default list is cached
         self._register()
         self._seed_cache()
         # act
@@ -82,7 +77,7 @@ class ListTests(HomeRedirectTests):
             "cached a few seconds ago\n1. b2\n2. b1  ✓\n",
         )
 
-    def test_given_custom_dest_when_listed_then_checkmark_uses_config_dest(self):
+    def test_given_manifest_dest_when_listed_then_checkmark_uses_manifest_dest(self):
         # arrange
         custom = self.home / "mydest"
         self._register(dest=str(custom))
@@ -97,10 +92,8 @@ class ListTests(HomeRedirectTests):
         )
 
     def test_given_date_and_tags_when_listed_then_shown_in_line(self):
-        # arrange: rich stream seeded live, then served from cache
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/rich"]}}
-        )
+        # arrange: rich stream, then served from cache
+        self._register_rich()
         self._seed_cache()
         # act
         self._list()
@@ -113,9 +106,7 @@ class ListTests(HomeRedirectTests):
 
     def test_given_empty_pair_stream_when_listed_then_nothing_printed(self):
         # arrange
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/empty"]}}
-        )
+        self._register(pairs=[])
         # act: --refresh is the live path that can see the empty stream
         code = self._list(refresh=True)
         # assert
@@ -128,12 +119,13 @@ class ListTests(HomeRedirectTests):
             self._list(program="ghost")
         self.assertIn("not registered", str(ctx.exception))
 
-    def test_given_dead_source_when_listed_then_error_and_nothing_printed(self):
+    def test_given_broken_versions_script_when_refreshed_then_error_and_nothing_printed(self):
         # arrange
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        self._register()
+        make_folder(self.home, name="testprog").joinpath("versions.py").write_text(
+            "import sys\nprint('boom', file=sys.stderr)\nraise SystemExit(1)\n"
         )
-        # act / assert: only --refresh touches the dead source
+        # act / assert: only --refresh runs the script
         with self.assertRaises(SsvdError):
             self._list(refresh=True)
         self.assertEqual(self.console.stdout.getvalue(), "")
@@ -143,9 +135,7 @@ class ListTests(HomeRedirectTests):
     def test_given_no_program_when_listed_then_dest_based_one_liners(self):
         # arrange: two programs; testprog has one version dir (b1), other none
         self._register("testprog")
-        registry.save_config(
-            {"program": "otherprog", "versions": {"url": ["https://x/y"]}}
-        )
+        self._register("otherprog")
         (self.home / "programs" / "testprog" / "b1").mkdir(parents=True)
         # act
         code = self._list(program=None)
@@ -163,9 +153,10 @@ class ListTests(HomeRedirectTests):
         self.assertEqual(self.console.stdout.getvalue(), "")
 
     def test_given_no_program_when_listed_then_no_network(self):
-        # arrange: program points at a dead url; no-arg mode must not fetch it
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        # arrange: script would fail loudly; no-arg mode must not run it
+        self._register()
+        make_folder(self.home, name="testprog").joinpath("versions.py").write_text(
+            "raise SystemExit(1)\n"
         )
         # act
         code = self._list(program=None)
@@ -175,7 +166,7 @@ class ListTests(HomeRedirectTests):
 
     # --- versions cache: cached by default, --refresh live ---------------------
 
-    def test_given_registered_program_when_listed_with_refresh_then_versions_cache_written(self):
+    def test_given_registered_folder_when_listed_with_refresh_then_versions_cache_written(self):
         # arrange
         self._register()
         # act
@@ -196,14 +187,14 @@ class ListTests(HomeRedirectTests):
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
         )
 
-    def test_given_cached_stream_when_source_dies_then_plain_list_served_from_cache(self):
-        # arrange: cached from a live run, then the config points at a 404
+    def test_given_cached_stream_when_script_dies_then_plain_list_served_from_cache(self):
+        # arrange: cached from a live run, then the script breaks
         self._register()
         self._list(refresh=True)
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
+        make_folder(self.home, name="testprog").joinpath("versions.py").write_text(
+            "raise SystemExit(1)\n"
         )
-        # act: plain list is cached, so the dead source does not matter
+        # act: plain list is cached, so the broken script does not matter
         code = self._list()
         # assert: cache untouched and served with the age line
         self.assertEqual(code, 0)
@@ -212,24 +203,9 @@ class ListTests(HomeRedirectTests):
         )
         self.assertIn("1. b2", self.console.stdout.getvalue())
 
-    def test_given_cached_stream_when_listed_then_age_line_and_rows(self):
-        # arrange
-        self._register()
-        self._seed_cache()
-        # act: default list — no versions step ran
-        code = self._list()
-        # assert: age line first, then the usual rows
-        self.assertEqual(code, 0)
-        self.assertEqual(
-            self.console.stdout.getvalue(),
-            "cached a few seconds ago\n1. b2\n2. b1\n",
-        )
-
     def test_given_dead_source_when_listed_then_served_without_network(self):
-        # arrange: config points at a 404; cache seeded directly (no live run)
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/missing"]}}
-        )
+        # arrange: cache seeded directly (no live run)
+        self._register()
         cache.save_versions(
             "testprog",
             [
@@ -324,16 +300,10 @@ class ListTests(HomeRedirectTests):
 
     # --- query flags: --tag / --search ---------------------------------------
 
-    def _register_rich(self) -> None:
-        """Register against the tagged /rich stream and seed the cache."""
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/rich"]}}
-        )
-        self._seed_cache()
-
     def test_given_search_flag_when_listed_then_only_matching_versions_shown(self):
         # arrange: rich stream — v1.10 (rc,nightly) and v1.9 (stable)
         self._register_rich()
+        self._seed_cache()
         # act
         code = self._list(search="v1.10")
         # assert
@@ -401,9 +371,7 @@ class ListTests(HomeRedirectTests):
 
     def test_given_no_query_when_stream_empty_then_empty_listing_not_error(self):
         # arrange: unchanged behavior — an empty stream lists nothing
-        registry.save_config(
-            {"program": "testprog", "versions": {"url": [f"{self.base}/empty"]}}
-        )
+        self._register(pairs=[])
         # act
         code = self._list(refresh=True)
         # assert
@@ -429,9 +397,7 @@ class ListTests(HomeRedirectTests):
     def test_given_tty_when_listed_without_program_then_picker_shows_programs(self):
         # arrange: two programs; picker input 'q' cancels
         self._register("testprog")
-        registry.save_config(
-            {"program": "otherprog", "versions": {"url": ["https://x/y"]}}
-        )
+        self._register("otherprog")
         self._tty_console("q\n")
         # act
         code = commands.list_versions(self.console, Namespace(
@@ -461,7 +427,7 @@ class ListTests(HomeRedirectTests):
         self.assertIn("2. b1", out)
         self.assertNotIn("otherprog  ", out.split("choice:")[-1])
 
-    def test_given_tty_pick_when_refresh_given_then_versions_step_runs(self):
+    def test_given_tty_pick_when_refresh_given_then_versions_script_runs(self):
         # arrange: --refresh honored on the picked program
         self._register("testprog")
         self._tty_console("1\n")  # only one program
@@ -487,7 +453,7 @@ class ListTests(HomeRedirectTests):
         self.assertEqual(code, 0)
         self.assertEqual(
             self.console.stdout.getvalue(),
-            "no programs registered; run 'ssvd register <name> <config.json>'\n",
+            "no programs registered; run 'ssvd register <name> <folder>'\n",
         )
 
 
