@@ -163,7 +163,7 @@ class RegisterTests(HomeRedirectTests):
         self.assertEqual(registry.list_programs(), [])
 
     def test_given_failing_versions_script_when_registered_then_error_and_nothing_stored(self):
-        # arrange: the script dies with stderr, the old glue-contract style
+        # arrange: the script dies with stderr
         folder = make_folder(self.home)
         (folder / "versions.py").write_text("import sys\nprint('boom', file=sys.stderr)\nraise SystemExit(1)\n")
         # act / assert

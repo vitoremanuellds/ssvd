@@ -44,8 +44,7 @@
 ## Environment and networking
 - `SSVD_HOME` redirects all paths; `~`-expansion on all config paths.
 - `GITHUB_TOKEN` is not the CLI's concern: the environment passes through untouched into the versions script; the user's script authenticates itself (e.g. `os.environ.get("GITHUB_TOKEN")`).
-- The versions script owns fetching entirely (stdlib `urllib` in the script, not ssvd glue): ssvd runs it, reads its stdout pair stream, never its environment writes.
-- Legacy note: the old glue's `RESULT_FILE_*` machinery is pending deletion; nothing new may depend on it.
+- The versions script owns fetching entirely (stdlib `urllib` in the script): ssvd runs it, reads its stdout pair stream, never its environment writes.
 
 ## Testing
 - Tests mirror ssvs: one `tests/test_*.py` per module (nested test

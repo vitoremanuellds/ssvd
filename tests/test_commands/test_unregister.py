@@ -125,8 +125,10 @@ class UnregisterTests(HomeRedirectTests):
 
     def test_given_legacy_json_config_when_unregistered_then_error_explains(self):
         # arrange: an old JSON registration is detected, not silently deleted
-        registry.save_config(
-            {"program": "oldprog", "versions": {"url": ["https://x/y"]}}
+        configs = self.home / "configs"
+        configs.mkdir(parents=True, exist_ok=True)
+        (configs / "oldprog.json").write_text(
+            '{"program": "oldprog", "versions": {"url": ["https://x/y"]}}\n'
         )
         # act / assert
         with self.assertRaises(SsvdError) as ctx:

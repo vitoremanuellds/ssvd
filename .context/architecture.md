@@ -1,7 +1,7 @@
 ## Resume
 - Covers: ssvd's architecture — CLI surface, program-folder registration, versions-script runner, fetch lifecycle
 - Entry points: ssvd-spec.md §3–§5 (stale in part — rewrite pending); supertask notes under the LAAW tasks tree
-- State: registration redesigned onto program folders (`ssvd.toml` + `versions.*` script); pointer/copy/zip/tar.gz records; direct script runner at every call site; glue layer on disk but unreferenced (pending deletion); install script for the fetch lifecycle still pending
+- State: registration redesigned onto program folders (`ssvd.toml` + `versions.*` script); pointer/copy/zip/tar.gz records; direct script runner at every call site; the glue layer is gone; install script for the fetch lifecycle still pending
 
 ## Modules
 
@@ -19,10 +19,9 @@
 | `ssvd/errors.py` | `SsvdError` runtime-error type |
 | `ssvd/utils.py` | shared generic helpers (`coalesce`, `failed_detail`, `atomic_write`, `CHUNK_SIZE` + `sha256_file`, `human_bytes`, `best_effort`) |
 | `ssvd/pairs.py` | `Pair` model + strict JSONL `parse_pairs` (versions-script output contract) + `natural_key`/`sort_versions` + `safe_version`/`render_pair` |
-| `ssvd/glue/`, `ssvd/scripts.py` | **legacy, unreferenced** — JSON-config script concatenation (`RESULT_FILE_*` machinery); pending deletion with the old format |
 | `ssvd/pager.py` | line-based pager copied from ssvs (Console-adapted): global numbering, paging, optional selection |
-| `ssvd/versions.py` | `run_versions_script(source, program, console, variables)` — the direct runner (script discovery, interpreter by extension, env = environ + manifest variables, one subprocess, `parse_pairs` + first-wins `_dedup`); legacy `run_versions_step` still present, unreferenced by commands, dies with the glue layer |
-| `ssvd/registry/` | package: `manifest.py` (`ssvd.toml` via tomllib — `load_manifest`, `validate_manifest`, `validate_program_name`) + `records.py` (`{program, source, mode}` records — `save_record`, `load_record`, `source_dir`, `copy_tree`, `remove_copy`; legacy JSON-config detection) + `archives.py` (zip/tar.gz/.tgz extraction, zip-slip-safe, root-or-single-top-folder normalization) + legacy `validation.py`/`storage.py` (old JSON schema, pending trim); `__init__.py` re-exports the public API |
+| `ssvd/versions.py` | `run_versions_script(source, program, console, variables)` — the direct runner (script discovery, interpreter by extension, env = environ + manifest variables, one subprocess, `parse_pairs` + first-wins `_dedup`); the sole pair-stream seam |
+| `ssvd/registry/` | package: `manifest.py` (`ssvd.toml` via tomllib — `load_manifest`, `validate_manifest`, `validate_program_name`) + `records.py` (`{program, source, mode}` records — `save_record`, `load_record`, `source_dir`, `copy_tree`, `remove_copy`; legacy JSON-config detection) + `archives.py` (zip/tar.gz/.tgz extraction, zip-slip-safe, root-or-single-top-folder normalization) + `storage.py` (`list_programs`, `remove_config` — the config-directory helpers records share); `__init__.py` re-exports the public API |
 | `tests/` | unittest suite, one `test_*.py` per module (package-ized modules nest under `tests/test_<pkg>/` with a `support.py`), SSVD_HOME-redirect isolation; `tests/test_commands/support.py` builds hermetic program folders (`make_folder`) |
 
 ## CLI commands
@@ -51,7 +50,7 @@
 ## Fetch lifecycle
 1. Pairs from the versions script (`--refresh`) or the versions cache → selection: name, 1-based newest-first index, picker (TTY)/list-and-fail (non-TTY), `--all` (missing-only; `--force` adds existing), explicit version.
 2. Download streamed to `<dest>/.parts/<version>.part`, sha256 while writing; mismatch/network failure discards the `.part`.
-3. The verified `.part` moves into a TMP workspace under `$SSVD_HOME/tmp` (pure staging until the install script lands in subtask 3).
+3. The verified `.part` moves into a TMP workspace under `$SSVD_HOME/tmp` (pure staging until the install script lands).
 4. Finalize: TMP becomes `<dest>/<version>` (rename/`shutil.move`); `--force` swap-aside renamed dot-prefixed only at finalize, restored untouched on failure.
 5. Digest recorded after finalize when the pair carried a sha256: `cache/<program>/<version>.json` = `{version, sha256, archive, url}` — best-effort (write failure warns, never fails the fetch); backs `check`.
 6. Failure cleanup: `.part`, TMP, run-created `dest/<version>` removed; pre-existing dest untouched; dot-prefixed entries never listed.

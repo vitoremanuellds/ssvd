@@ -1,9 +1,10 @@
-"""Registry config schema validation and atomic storage.
+"""Program-folder registration: manifests, records, archives, storage.
 
-Validation mirrors the spec §3 schema (:mod:`ssvd.registry.validation`);
-storage writes one JSON file per program under
-``$SSVD_HOME/configs/<program>.json`` atomically (temp file + ``os.replace``,
-:mod:`ssvd.registry.storage`). The public API is re-exported here so every
+``ssvd.toml`` manifests validate via :mod:`ssvd.registry.manifest`;
+``{program, source, mode}`` records live under
+``$SSVD_HOME/configs/<program>.json`` (:mod:`ssvd.registry.records`,
+written atomically); archives extract zip-slip-safe via
+:mod:`ssvd.registry.archives`. The public API is re-exported here so every
 ``from ssvd.registry import X`` call site keeps working.
 """
 
@@ -22,24 +23,9 @@ from .records import (
     save_record,
     source_dir,
 )
-from .storage import (
-    list_programs,
-    load_config,
-    read_json_object,
-    remove_config,
-    save_config,
-)
-from .validation import USE_VALUES, validate_config, validate_versions_step
+from .storage import list_programs, remove_config
 
 __all__ = [
-    "USE_VALUES",
-    "validate_config",
-    "validate_versions_step",
-    "save_config",
-    "load_config",
-    "remove_config",
-    "list_programs",
-    "read_json_object",
     "MANIFEST_NAME",
     "load_manifest",
     "validate_manifest",
@@ -52,4 +38,6 @@ __all__ = [
     "remove_copy",
     "ARCHIVE_SUFFIXES",
     "extract_archive",
+    "list_programs",
+    "remove_config",
 ]
