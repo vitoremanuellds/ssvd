@@ -163,7 +163,8 @@ error. Success prints `found N versions`.
 `ssvd fetch [program] [version] [--tag G] [--search S]`:
 
 0. With no program arg: a TTY opens a numbered picker over the registered
-   programs (cancel exits 0 silently); non-TTY prints the numbered program
+   programs (cancel exits 0 silently; a selection erases the program list
+   in place); non-TTY prints the numbered program
    list and fails with `pass program for 'fetch'` (same contract as the
    version picker below). Nothing registered is an error advising
    `ssvd register`.
@@ -258,9 +259,11 @@ Behavior notes:
   page stays as printed; `--page-size N` forces pages of
   N lines, `0` prints everything, negative rejected; when stdin is not a
   terminal, print everything, never prompt. With no program arg: dest-based
-  one-liners per registered program (TTY: picker first).
+  one-liners per registered program (TTY: picker first — a selection
+  erases the program list in place before the version listing).
 - **fetch**: as per section 4. With no program arg: TTY picker over the
-  registered programs (cancel exits 0 silently), non-TTY prints the
+  registered programs (cancel exits 0 silently; a selection erases the
+  program list in place), non-TTY prints the
   numbered program list and exits 1. Version accepts a name or a 1-based
   index from `list`. `--tag`/`--search` filter the pair stream before
   selection (same query contract as `list`), so indices and `--all`

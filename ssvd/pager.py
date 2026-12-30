@@ -99,6 +99,7 @@ def paginate(
     *,
     page_size: int,
     allow_select: bool = False,
+    erase_on_select: bool = False,
 ) -> Any | None:
     """Page ``items`` to the console, reading line commands from its stdin.
 
@@ -120,7 +121,9 @@ def paginate(
     the lines printed since the last erase — items + hint + prompt — are
     removed via :meth:`Console.erase_block`, a no-op on non-TTY consoles.
     Stop paths (``q``, EOF, a valid selection, final-page ENTER) never
-    erase: the last page stays as printed.
+    erase: the last page stays as printed — except a valid selection with
+    ``erase_on_select``, which erases the current cycle before returning
+    the item (pickers whose list should not linger).
 
     Returns the selected item, or ``None`` when stopped / cancelled / done —
     the pager makes no state change, so the caller decides what each exit
@@ -170,6 +173,8 @@ def paginate(
                     return None  # a number in a pure listing cancels
                 index = int(command)
                 if 1 <= index <= total:
+                    if erase_on_select:
+                        console.erase_block(printed)
                     return items[index - 1]
             # Unrecognized input (or an out-of-range number in selection):
             # the loop erases and re-prints the current page — no state change.

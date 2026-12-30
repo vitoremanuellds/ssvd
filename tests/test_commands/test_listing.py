@@ -435,10 +435,12 @@ class ListTests(HomeRedirectTests):
         code = commands.list_versions(self.console, Namespace(
             program=None, page_size=None, refresh=True, tag=None, search=None
         ))
-        # assert: live listing (no age line) and the cache got seeded
+        # assert: live listing (no age line), the cache got seeded, and the
+        # program picker's cycle was erased on selection (1 program + 4 framing)
         self.assertEqual(code, 0)
-        self.assertEqual(self.console.stdout.getvalue().split("choice:")[-1].strip(),
-                         "1. b2\n2. b1")
+        tail = self.console.stdout.getvalue().split("choice: ")[-1]
+        self.assertTrue(tail.startswith("\x1b[5A\x1b[0J"))
+        self.assertEqual(tail[len("\x1b[5A\x1b[0J"):], "1. b2\n2. b1\n")
         self.assertEqual(
             [p.version for p in cache.load_versions("testprog")], ["b1", "b2"]
         )

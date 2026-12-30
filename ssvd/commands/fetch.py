@@ -54,4 +54,5 @@ def _pick_program(console: Console) -> str | None:
         str,
         page_size=resolve_page_size(console, None),
         allow_select=True,
+        erase_on_select=True,  # the version picker should start on a clean screen
     )

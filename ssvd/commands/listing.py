@@ -124,6 +124,7 @@ def _list_pick(
         str,
         page_size=resolve_page_size(console, args.page_size),
         allow_select=True,
+        erase_on_select=True,  # the version listing should start on a clean screen
     )
     if picked is None:
         return 0  # cancelled

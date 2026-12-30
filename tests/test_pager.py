@@ -230,6 +230,33 @@ class PaginateRedrawTests(unittest.TestCase):
         # assert: the stop path never erases
         self.assertNotIn("\x1b[", console.stdout.getvalue())
 
+    def test_given_erase_on_select_when_selection_then_cycle_erased_before_return(self):
+        # arrange
+        console = _tty_console("3\n")
+        # act
+        result = paginate(
+            console, _items(5), str, page_size=2, allow_select=True,
+            erase_on_select=True,
+        )
+        # assert: the picked item, and the picker's cycle erased before it
+        self.assertEqual(result, "v3")
+        out = console.stdout.getvalue()
+        self.assertEqual(out.count("\x1b[6A\x1b[0J"), 1)
+        self.assertLess(out.index("\x1b[6A\x1b[0J"), len(out))
+        self.assertNotIn("\x1b[6A\x1b[0J", out.split("\x1b[6A\x1b[0J", 1)[1])
+
+    def test_given_erase_on_select_when_cancelled_then_page_stays(self):
+        # arrange: q ends the picker — erase_on_select only covers selections
+        console = _tty_console("q\n")
+        # act
+        result = paginate(
+            console, _items(5), str, page_size=2, allow_select=True,
+            erase_on_select=True,
+        )
+        # assert
+        self.assertIsNone(result)
+        self.assertNotIn("\x1b[", console.stdout.getvalue())
+
     def test_given_tty_when_selection_then_picked_without_erase(self):
         # arrange
         console = _tty_console("3\n")
